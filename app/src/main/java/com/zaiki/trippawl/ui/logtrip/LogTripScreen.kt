@@ -274,15 +274,15 @@ private fun LogTripFormContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (uiState.form.isWaived) "WAIVED TRIP (FREE)" else "YOU'LL COLLECT",
+                    text = if (uiState.isFreeForEveryone) "WAIVED TRIP (FREE)" else "YOU'LL COLLECT",
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (uiState.form.isWaived) colors.highlightText else colors.textMuted,
+                    color = if (uiState.isFreeForEveryone) colors.highlightText else colors.textMuted,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
                     text = formatMoney(currency, uiState.totalYouWillCollect),
                     style = MaterialTheme.typography.headlineMedium,
-                    color = if (uiState.form.isWaived) colors.highlightText else colors.available,
+                    color = if (uiState.isFreeForEveryone) colors.highlightText else colors.available,
                     fontWeight = FontWeight.ExtraBold
                 )
             }
@@ -1208,6 +1208,13 @@ private fun Step3SplitCard(
                 modifier = Modifier.weight(1f)
             )
         }
+        uiState.mixedStatusHint?.let { hint ->
+            Text(
+                text = hint,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted
+            )
+        }
     }
 }
 
@@ -1255,12 +1262,6 @@ private fun Step4ReviewCard(
         }
     } else {
         "Auto (${formatMoney(currency, calc.riderShare)}/pax)"
-    }
-
-    val statusSummaryLabel = when {
-        uiState.form.isWaived -> "Waived (Free Ride)"
-        uiState.form.isPaid -> "Paid"
-        else -> "Unpaid"
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1385,7 +1386,7 @@ private fun Step4ReviewCard(
             Spacer(modifier = Modifier.height(8.dp))
             ReviewKeyValueRow(
                 label = "Status",
-                value = statusSummaryLabel
+                value = uiState.paymentSummaryLabel
             )
         }
 
@@ -1404,15 +1405,15 @@ private fun Step4ReviewCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (uiState.form.isWaived) "WAIVED TRIP (FREE)" else "YOU'LL COLLECT",
+                    text = if (uiState.isFreeForEveryone) "WAIVED TRIP (FREE)" else "YOU'LL COLLECT",
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (uiState.form.isWaived) colors.highlightText else colors.textMuted,
+                    color = if (uiState.isFreeForEveryone) colors.highlightText else colors.textMuted,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
                     text = formatMoney(currency, uiState.totalYouWillCollect),
                     style = MaterialTheme.typography.headlineMedium,
-                    color = if (uiState.form.isWaived) colors.highlightText else colors.available,
+                    color = if (uiState.isFreeForEveryone) colors.highlightText else colors.available,
                     fontWeight = FontWeight.ExtraBold
                 )
             }

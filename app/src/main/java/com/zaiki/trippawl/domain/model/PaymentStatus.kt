@@ -20,6 +20,13 @@ fun List<Trip>.sharedPaymentStatus(): PaymentStatus = when {
     else -> PaymentStatus.PAID
 }
 
+/** Reads "Paid" when every rider has the same status, or "1 paid · 2 waived" when they differ. */
+fun List<PaymentStatus>.summaryLabel(): String =
+    distinct().singleOrNull()?.label
+        ?: listOf(PaymentStatus.PAID, PaymentStatus.UNPAID, PaymentStatus.WAIVED)
+            .filter { it in this }
+            .joinToString(" · ") { status -> "${count { it == status }} ${status.label.lowercase()}" }
+
 /**
  * The shares that change when a whole trip is set to [target].
  *

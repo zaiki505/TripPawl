@@ -77,6 +77,19 @@ class ChangePaymentStatusUseCaseTest {
     }
 
     @Test
+    fun `waived shares are settled but never count as received`() {
+        fun groupOf(vararg statuses: PaymentStatus) =
+            statuses.mapIndexed { index, status -> share(index + 1L, status) }.groupByTripSession().single()
+
+        val partlyWaived = groupOf(PaymentStatus.PAID, PaymentStatus.WAIVED, PaymentStatus.WAIVED)
+        assertEquals(partlyWaived.passengerShares.first().calculatedFare, partlyWaived.receivedTotalFare, 0.001)
+        assertEquals(true, partlyWaived.isSettledWithWaivedShares)
+        assertEquals(false, groupOf(PaymentStatus.WAIVED, PaymentStatus.WAIVED).isSettledWithWaivedShares)
+        assertEquals(false, groupOf(PaymentStatus.UNPAID, PaymentStatus.WAIVED).isSettledWithWaivedShares)
+        assertEquals(false, groupOf(PaymentStatus.PAID, PaymentStatus.PAID).isSettledWithWaivedShares)
+    }
+
+    @Test
     fun `each trip is under exactly one status filter`() {
         fun filtersFor(vararg statuses: PaymentStatus): List<TripFilter> {
             val group = statuses.mapIndexed { index, status -> share(index + 1L, status) }

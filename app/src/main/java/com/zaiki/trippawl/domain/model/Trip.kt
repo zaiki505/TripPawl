@@ -167,8 +167,13 @@ data class GroupedTrip(
     val waivedTotalFare: Double
         get() = passengerShares.filter { it.isWaived }.sumOf { it.calculatedFare }
 
-    val isAllWaived: Boolean
-        get() = passengerShares.isNotEmpty() && passengerShares.all { it.isWaived }
+    /** Money actually collected. Waived shares count as settled but were never received. */
+    val receivedTotalFare: Double
+        get() = passengerShares.filter { it.paymentStatus == PaymentStatus.PAID }.sumOf { it.calculatedFare }
+
+    /** Nobody owes anything, but part of the total was waived, so the total is not what came in. */
+    val isSettledWithWaivedShares: Boolean
+        get() = paymentStatus == PaymentStatus.PAID && waivedCount > 0
 
     val recurrenceSummaryLabel: String?
         get() {

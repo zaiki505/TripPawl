@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -71,6 +72,8 @@ import com.zaiki.trippawl.ui.dashboard.GroupedTripTags
 import com.zaiki.trippawl.ui.dashboard.RiderPaymentChips
 import com.zaiki.trippawl.ui.dashboard.formatDecimal
 import com.zaiki.trippawl.ui.dashboard.formatMoney
+import com.zaiki.trippawl.ui.dashboard.totalColor
+import com.zaiki.trippawl.ui.dashboard.totalDecoration
 import com.zaiki.trippawl.ui.glass.LocalAuroraBackdrop
 import com.zaiki.trippawl.ui.glass.ZaikiGlassAlertDialog
 import com.zaiki.trippawl.ui.glass.glassSource
@@ -630,7 +633,16 @@ internal fun GroupedTripLedgerDetailCard(
                     value = formatMoney(currencySymbol, group.totalPassengersFare),
                     modifier = Modifier.weight(1f),
                     alignEnd = true,
-                    valueColor = if (group.isAllPaid) colors.available else colors.highlightText
+                    valueColor = group.totalColor(),
+                    valueDecoration = group.totalDecoration
+                )
+            }
+            if (group.isSettledWithWaivedShares) {
+                Text(
+                    text = "Received ${formatMoney(currencySymbol, group.receivedTotalFare)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.available,
+                    modifier = Modifier.align(Alignment.End)
                 )
             }
         }
@@ -762,7 +774,8 @@ private fun LedgerMetricColumn(
     value: String,
     modifier: Modifier = Modifier,
     alignEnd: Boolean = false,
-    valueColor: Color = ZaikiThemeTokens.colors.textPrimary
+    valueColor: Color = ZaikiThemeTokens.colors.textPrimary,
+    valueDecoration: TextDecoration? = null
 ) {
     val colors = ZaikiThemeTokens.colors
     Column(
@@ -780,6 +793,7 @@ private fun LedgerMetricColumn(
             text = value,
             style = MaterialTheme.typography.bodySmall,
             color = valueColor,
+            textDecoration = valueDecoration,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

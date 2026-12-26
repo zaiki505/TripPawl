@@ -13,7 +13,9 @@ import com.zaiki.trippawl.domain.model.Rider
 import com.zaiki.trippawl.domain.model.Trip
 import com.zaiki.trippawl.domain.model.VehicleProfile
 import com.zaiki.trippawl.domain.model.computeNextOccurrenceMillis
+import com.zaiki.trippawl.domain.model.paymentStatus
 import com.zaiki.trippawl.domain.model.sharesToChange
+import com.zaiki.trippawl.domain.model.summaryLabel
 import com.zaiki.trippawl.domain.repository.RiderRepository
 import com.zaiki.trippawl.domain.repository.SettingsRepository
 import com.zaiki.trippawl.domain.repository.TripRepository
@@ -111,16 +113,51 @@ data class LogTripUiState(
         return liveFareResult.riderShare
     }
 
+    private val chosenStatus: PaymentStatus
+        get() = when {
+            form.isWaived -> PaymentStatus.WAIVED
+            form.isPaid -> PaymentStatus.PAID
+            else -> PaymentStatus.UNPAID
+        }
+
     /**
-     * Total collectible amount across all selected passengers for this trip (`YOU'LL COLLECT`).
-     * Returns 0.0 when the trip is marked as Waived.
+     * The status [riderId] will have once the trip is saved. Riders already on an edited trip keep
+     * their own status unless the choice made in the form applies to them. Null is a new rider.
      */
-    val totalYouWillCollect: Double
+    fun statusAfterSave(riderId: Long?): PaymentStatus {
+        val existingShare = form.existingGroupTrips.find { it.riderId == riderId } ?: return chosenStatus
+        val changes = form.existingGroupTrips.sharesToChange(chosenStatus).any { it.id == existingShare.id }
+        return if (changes) chosenStatus else existingShare.paymentStatus
+    }
+
+    /** Status and fare of everyone who will be on the trip, or one stand-in before a rider is picked. */
+    private val sharesAfterSave: List<Pair<PaymentStatus, Double>>
         get() {
-            if (form.isWaived) return 0.0
-            if (!hasAnyRider) return effectiveFareForRider(null)
-            val newRiderFare = if (pendingNewRiderName != null) effectiveFareForRider(null) else 0.0
-            return form.selectedRiderIds.sumOf { id -> effectiveFareForRider(id) } + newRiderFare
+            val riderIds: List<Long?> = form.selectedRiderIds.toList() +
+                listOfNotNull(pendingNewRiderName).map { null }
+            return riderIds.ifEmpty { listOf(null) }.map { statusAfterSave(it) to effectiveFareForRider(it) }
+        }
+
+    /** Everything the trip brings in (`YOU'LL COLLECT`), without the riders who ride for free. */
+    val totalYouWillCollect: Double
+        get() = sharesAfterSave.filter { it.first != PaymentStatus.WAIVED }.sumOf { it.second }
+
+    val isFreeForEveryone: Boolean
+        get() = sharesAfterSave.all { it.first == PaymentStatus.WAIVED }
+
+    val paymentSummaryLabel: String
+        get() = if (isFreeForEveryone) "Waived (Free Ride)" else sharesAfterSave.map { it.first }.summaryLabel()
+
+    /** Explains what the single status choice does to an edited trip whose riders differ. */
+    val mixedStatusHint: String?
+        get() {
+            val statuses = form.existingGroupTrips.map { it.paymentStatus }.distinct()
+            return when {
+                statuses.size < 2 -> null
+                PaymentStatus.UNPAID in statuses ->
+                    "Riders have different statuses. Changing this only affects riders who still owe."
+                else -> "Riders have different statuses. Changing this sets all of them."
+            }
         }
 
     /**
@@ -825,15 +862,6 @@ class LogTripViewModel @Inject constructor(
             if (current.form.editingTripId != null) {
                 val existingByRiderId = current.form.existingGroupTrips.associateBy { it.riderId }
                 val targetRiderIdSet = targetRiders.map { it.id }.toSet()
-                val chosenStatus = when {
-                    effectiveIsWaived -> PaymentStatus.WAIVED
-                    effectiveIsPaid -> PaymentStatus.PAID
-                    else -> PaymentStatus.UNPAID
-                }
-                val restatedTripIds = current.form.existingGroupTrips
-                    .sharesToChange(chosenStatus)
-                    .map { it.id }
-                    .toSet()
 
                 // Remove any passenger rows that were unchecked from the group
                 current.form.existingGroupTrips
@@ -846,8 +874,8 @@ class LogTripViewModel @Inject constructor(
                 targetRiders.forEach { rider ->
                     val existingRow = existingByRiderId[rider.id]
                     val effectiveRiderFare = current.effectiveFareForRider(rider.id)
-                    // Riders on one trip can have different statuses, and editing the trip keeps them.
-                    val keptRow = existingRow?.takeIf { it.id !in restatedTripIds }
+                    val riderStatus = current.statusAfterSave(rider.id)
+                    val keepsStatus = existingRow?.paymentStatus == riderStatus
                     val rowTrip = Trip(
                         id = existingRow?.id ?: 0L,
                         tripGroupId = groupId,
@@ -860,11 +888,11 @@ class LogTripViewModel @Inject constructor(
                         tollAmount = calc.effectiveTollAmount,
                         parkingAmount = calc.parkingAmount,
                         calculatedFare = effectiveRiderFare,
-                        isPaid = keptRow?.isPaid ?: effectiveIsPaid,
-                        isWaived = keptRow?.isWaived ?: effectiveIsWaived,
+                        isPaid = riderStatus != PaymentStatus.UNPAID,
+                        isWaived = riderStatus == PaymentStatus.WAIVED,
                         tripDate = tripDate,
                         arrivalDate = existingRow?.arrivalDate,
-                        settledDate = if (keptRow != null) keptRow.settledDate else settledDate,
+                        settledDate = if (keepsStatus) existingRow?.settledDate else settledDate,
                         passengerCount = targetRiders.size,
                         fuelCost = calc.actualFuelCost,
                         maintenanceAmount = calc.maintenanceSurcharge,

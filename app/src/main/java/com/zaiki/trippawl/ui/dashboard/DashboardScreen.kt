@@ -67,6 +67,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -1624,10 +1625,19 @@ private fun RecentGroupedTripDashboardCard(
                 Text(
                     text = formatMoney(currencySymbol, group.totalPassengersFare),
                     style = MaterialTheme.typography.titleLarge,
-                    color = if (group.isAllPaid) colors.available else colors.highlightText,
+                    color = group.totalColor(),
+                    textDecoration = group.totalDecoration,
                     fontWeight = FontWeight.ExtraBold,
                     maxLines = 1
                 )
+                if (group.isSettledWithWaivedShares) {
+                    Text(
+                        text = "Received ${formatMoney(currencySymbol, group.receivedTotalFare)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.available,
+                        maxLines = 1
+                    )
+                }
                 Spacer(modifier = Modifier.height(5.dp))
                 ZaikiPaymentStatusChip(
                     status = group.paymentStatus,
@@ -1646,6 +1656,22 @@ private fun RecentGroupedTripDashboardCard(
         }
     }
 }
+
+/** Green is kept for totals that were received in full. */
+@Composable
+internal fun GroupedTrip.totalColor(): Color {
+    val colors = ZaikiThemeTokens.colors
+    return when {
+        paymentStatus == PaymentStatus.UNPAID -> colors.highlightText
+        paymentStatus == PaymentStatus.WAIVED -> colors.textMuted
+        isSettledWithWaivedShares -> colors.textPrimary
+        else -> colors.available
+    }
+}
+
+/** A fully waived total is crossed out because nobody will pay it. */
+internal val GroupedTrip.totalDecoration: TextDecoration?
+    get() = TextDecoration.LineThrough.takeIf { paymentStatus == PaymentStatus.WAIVED }
 
 /** One status menu per rider, so a single friend can be waived while the others still pay. */
 @OptIn(ExperimentalLayoutApi::class)
