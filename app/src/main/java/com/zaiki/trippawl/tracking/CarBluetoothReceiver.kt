@@ -1,13 +1,16 @@
 package com.zaiki.trippawl.tracking
 
+import android.Manifest
 import android.bluetooth.BluetoothA2dp
-import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothHeadset
 import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import com.zaiki.trippawl.domain.repository.SettingsRepository
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
@@ -44,26 +47,24 @@ class CarBluetoothReceiver : BroadcastReceiver() {
 
                 @Suppress("DEPRECATION")
                 val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
-                val deviceAddress = runCatching { device?.address }.getOrNull()
-                val deviceName = runCatching { device?.name }.getOrNull()
+                val deviceAddress = device?.address
 
-                val hasExplicitSelection =
-                    settings.triggerBluetoothAddresses.isNotEmpty() || settings.triggerBluetoothNames.isNotEmpty()
-
-                val shouldTrigger = if (hasExplicitSelection) {
-                    val matchesAddress = deviceAddress != null &&
-                        settings.triggerBluetoothAddresses.any { it.equals(deviceAddress, ignoreCase = true) }
-                    val matchesName = !deviceName.isNullOrBlank() &&
-                        settings.triggerBluetoothNames.any { it.equals(deviceName, ignoreCase = true) }
-                    matchesAddress || matchesName
+                // Android 12+ guards a device's name and type behind BLUETOOTH_CONNECT. Without it the
+                // address is all there is, so only a device the user picked can be recognised.
+                val deviceName: String?
+                val majorClass: Int?
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    deviceName = device?.name
+                    majorClass = device?.bluetoothClass?.majorDeviceClass
                 } else {
-                    runCatching {
-                        val majorClass = device?.bluetoothClass?.majorDeviceClass
-                        majorClass == BluetoothClass.Device.Major.AUDIO_VIDEO || majorClass == null
-                    }.getOrDefault(true)
+                    deviceName = null
+                    majorClass = null
                 }
 
-                if (!shouldTrigger) return@launch
+                if (!settings.isDriveTriggerDevice(deviceAddress, deviceName, majorClass)) return@launch
 
                 val label = deviceName?.takeIf { it.isNotBlank() } ?: deviceAddress ?: "Car Bluetooth"
 

@@ -24,6 +24,7 @@ import com.zaiki.trippawl.data.local.dao.DriveLogDao
 import com.zaiki.trippawl.data.local.entity.DriveLogEntity
 import com.zaiki.trippawl.data.local.entity.DriveLogStatus
 import com.zaiki.trippawl.domain.model.GroupedTrip
+import com.zaiki.trippawl.domain.model.countLabel
 import com.zaiki.trippawl.domain.model.PricingSettings
 import com.zaiki.trippawl.domain.model.Rider
 import com.zaiki.trippawl.domain.model.Trip
@@ -235,21 +236,6 @@ class DriveTrackingManager @Inject constructor(
             return null
         }
 
-        val hasExplicitSelection =
-            settings.triggerBluetoothAddresses.isNotEmpty() || settings.triggerBluetoothNames.isNotEmpty()
-
-        fun deviceMatchesSettings(address: String?, name: String?, majorClass: Int?): Boolean {
-            return if (hasExplicitSelection) {
-                val matchesAddress = !address.isNullOrBlank() &&
-                    settings.triggerBluetoothAddresses.any { it.equals(address, ignoreCase = true) }
-                val matchesName = !name.isNullOrBlank() &&
-                    settings.triggerBluetoothNames.any { it.equals(name, ignoreCase = true) }
-                matchesAddress || matchesName
-            } else {
-                majorClass == BluetoothClass.Device.Major.AUDIO_VIDEO || majorClass == null
-            }
-        }
-
         val hasBtConnectPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             ContextCompat.checkSelfPermission(
                 appContext,
@@ -269,7 +255,7 @@ class DriveTrackingManager @Inject constructor(
                     val name = runCatching { device.name }.getOrNull()
                     val majorClass = runCatching { device.bluetoothClass?.majorDeviceClass }.getOrNull()
 
-                    if (!deviceMatchesSettings(address, name, majorClass)) continue
+                    if (!settings.isDriveTriggerDevice(address, name, majorClass)) continue
 
                     val isConnectedAcl = runCatching {
                         val method = device.javaClass.getMethod("isConnected")
@@ -294,7 +280,7 @@ class DriveTrackingManager @Inject constructor(
         val broadcastAddr = lastBroadcastConnectedAddress
         val broadcastName = lastBroadcastConnectedName
         if ((!broadcastAddr.isNullOrBlank() || !broadcastName.isNullOrBlank()) &&
-            deviceMatchesSettings(broadcastAddr, broadcastName, BluetoothClass.Device.Major.AUDIO_VIDEO)
+            settings.isDriveTriggerDevice(broadcastAddr, broadcastName, BluetoothClass.Device.Major.AUDIO_VIDEO)
         ) {
             val label = broadcastName?.takeIf { it.isNotBlank() } ?: broadcastAddr ?: "Car Bluetooth"
             _state.update {
@@ -416,10 +402,10 @@ class DriveTrackingManager @Inject constructor(
         cancelCompletedDriveNotification()
 
         scope.launch {
-            val savedRiders = riderRepository.observeAllRiders().first()
-            val initialSelected = _state.value.selectedPassengerIds.ifEmpty {
-                savedRiders.take(1).map { it.id }.toSet()
-            }
+            // Offer the previous drive's passengers again, but never guess one: a guess could bill
+            // somebody who was not in the car.
+            val savedRiderIds = riderRepository.observeAllRiders().first().map { it.id }.toSet()
+            val initialSelected = _state.value.selectedPassengerIds intersect savedRiderIds
 
             _state.value = DriveTrackingState(
                 isDriveActive = true,
@@ -751,6 +737,12 @@ class DriveTrackingManager @Inject constructor(
         ensureSpeedThresholdMonitorRunning()
     }
 
+    /** Closes the summary but leaves the drive pending, so it can still be reviewed from the dashboard. */
+    fun postponeCompletedDriveSummary() {
+        cancelCompletedDriveNotification()
+        _state.update { it.copy(completedDriveSummary = null) }
+    }
+
     fun dismissCompletedDriveSummary() {
         val currentSummary = _state.value.completedDriveSummary
         if (currentSummary != null && currentSummary.logId != 0L) {
@@ -998,10 +990,10 @@ class DriveTrackingManager @Inject constructor(
             .entries
             .sortedByDescending { it.value }
 
-        val shortSummary = "${unpaidGroups.size} unpaid trip(s) from ${riderTotals.size} passenger(s) · Tap to review"
+        val shortSummary = "${countLabel(unpaidGroups.size, "unpaid trip")} from ${countLabel(riderTotals.size, "passenger")} · Tap to review"
 
         val detailedLines = buildString {
-            appendLine("You have $totalText uncollected across ${unpaidGroups.size} trip(s):")
+            appendLine("You have $totalText uncollected across ${countLabel(unpaidGroups.size, "trip")}:")
             appendLine()
             riderTotals.take(5).forEach { (name, amt) ->
                 val riderTripCount = unpaidTrips.count { it.riderName == name }
@@ -1009,7 +1001,7 @@ class DriveTrackingManager @Inject constructor(
                 appendLine("  • $name — ${settings.currencySymbol} ${String.format(Locale.US, "%.2f", amt)} ($tripLabel)")
             }
             if (riderTotals.size > 5) {
-                appendLine("  • +${riderTotals.size - 5} more passenger(s)")
+                appendLine("  • +${countLabel(riderTotals.size - 5, "more passenger")}")
             }
             appendLine()
             append("Tap to open TripPawl and mark collected payments as Paid.")
@@ -1087,7 +1079,7 @@ class DriveTrackingManager @Inject constructor(
                 .setSmallIcon(android.R.drawable.ic_popup_reminder)
                 .setSubText("TripPawl · Trip Reminder")
                 .setContentTitle("💸 Collect $totalText · ${group.displayTitle}")
-                .setContentText("${unpaidShares.size} unpaid passenger(s) · Tap to review & mark paid")
+                .setContentText("${countLabel(unpaidShares.size, "unpaid passenger")} · Tap to review & mark paid")
                 .setStyle(
                     NotificationCompat.BigTextStyle()
                         .setBigContentTitle("💸 Collect $totalText · ${group.displayTitle}")
