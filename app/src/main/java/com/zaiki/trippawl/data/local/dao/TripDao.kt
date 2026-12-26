@@ -73,26 +73,9 @@ interface TripDao {
     @Query("DELETE FROM trips WHERE tripGroupId = :tripGroupId")
     suspend fun deleteTripsByGroupId(tripGroupId: String)
 
-    @Query("UPDATE trips SET isPaid = :isPaid, isWaived = 0, settledDate = :settledDate WHERE id = :tripId")
-    suspend fun updateTripPaymentStatus(tripId: Long, isPaid: Boolean, settledDate: Long?)
-
-    @Query("UPDATE trips SET isPaid = :isPaid, isWaived = 0, settledDate = :settledDate WHERE tripGroupId = :tripGroupId")
-    suspend fun updateGroupPaymentStatus(tripGroupId: String, isPaid: Boolean, settledDate: Long?)
-
-    /** Waives (or un-waives back to unpaid) a single passenger share. */
-    @Query("UPDATE trips SET isWaived = :isWaived, isPaid = :isWaived, settledDate = :settledDate WHERE id = :tripId")
-    suspend fun updateTripWaivedStatus(tripId: Long, isWaived: Boolean, settledDate: Long?)
-
-    /** Waives shares in a group (marks them settled and waived). */
-    @Query("UPDATE trips SET isWaived = 1, isPaid = 1, settledDate = :settledDate WHERE tripGroupId = :tripGroupId")
-    suspend fun waiveUnpaidSharesInGroup(tripGroupId: String, settledDate: Long): Int
-
-    /** Reverts every waived share in a group back to unpaid. */
-    @Query("UPDATE trips SET isWaived = 0, isPaid = 0, settledDate = NULL WHERE tripGroupId = :tripGroupId AND isWaived = 1")
-    suspend fun unwaiveSharesInGroup(tripGroupId: String): Int
-
-    @Query("UPDATE trips SET isPaid = 1, settledDate = :settledDate WHERE riderId = :riderId AND isPaid = 0")
-    suspend fun settleAllUnpaidTripsForRider(riderId: Long, settledDate: Long): Int
+    /** Callers choose the shares, so a status change can never spill over to other riders on the trip. */
+    @Query("UPDATE trips SET isPaid = :isPaid, isWaived = :isWaived, settledDate = :settledDate WHERE id IN (:tripIds)")
+    suspend fun updatePaymentStatus(tripIds: List<Long>, isPaid: Boolean, isWaived: Boolean, settledDate: Long?)
 
     @Transaction
     @Query("SELECT * FROM trips WHERE isRecurring = 1 AND nextOccurrenceDate IS NOT NULL AND nextOccurrenceDate <= :nowMillis ORDER BY nextOccurrenceDate ASC, id ASC")

@@ -6,12 +6,14 @@ import androidx.lifecycle.viewModelScope
 import com.zaiki.trippawl.data.backup.BackupRestoreManager
 import com.zaiki.trippawl.domain.model.FareCalculationResult
 import com.zaiki.trippawl.domain.model.FuelEfficiencyUnit
+import com.zaiki.trippawl.domain.model.PaymentStatus
 import com.zaiki.trippawl.domain.model.PricingSettings
 import com.zaiki.trippawl.domain.model.RecurrenceUnit
 import com.zaiki.trippawl.domain.model.Rider
 import com.zaiki.trippawl.domain.model.Trip
 import com.zaiki.trippawl.domain.model.VehicleProfile
 import com.zaiki.trippawl.domain.model.computeNextOccurrenceMillis
+import com.zaiki.trippawl.domain.model.sharesToChange
 import com.zaiki.trippawl.domain.repository.RiderRepository
 import com.zaiki.trippawl.domain.repository.SettingsRepository
 import com.zaiki.trippawl.domain.repository.TripRepository
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 import java.util.Calendar
 import java.util.Locale
 import javax.inject.Inject
@@ -76,6 +79,20 @@ data class LogTripUiState(
     val liveFareResult: FareCalculationResult = FareCalculationResult()
 ) {
     /**
+     * Name typed under "New rider" that is not on the trip yet. It rides along with the selected
+     * riders and is created when the trip is saved. Null when it is blank or already selected.
+     */
+    val pendingNewRiderName: String?
+        get() = form.riderNameInput.trim().takeIf { name ->
+            name.isNotEmpty() && savedRiders.none {
+                it.id in form.selectedRiderIds && it.name.equals(name, ignoreCase = true)
+            }
+        }
+
+    val hasAnyRider: Boolean
+        get() = form.selectedRiderIds.isNotEmpty() || pendingNewRiderName != null
+
+    /**
      * Returns the effective payment amount for a specific [riderId], respecting custom payment overrides.
      */
     fun effectiveFareForRider(riderId: Long? = null): Double {
@@ -101,11 +118,9 @@ data class LogTripUiState(
     val totalYouWillCollect: Double
         get() {
             if (form.isWaived) return 0.0
-            return if (form.selectedRiderIds.isNotEmpty() && !form.isCreatingNewRider) {
-                form.selectedRiderIds.sumOf { id -> effectiveFareForRider(id) }
-            } else {
-                effectiveFareForRider(null) * liveFareResult.passengerCount.coerceAtLeast(1)
-            }
+            if (!hasAnyRider) return effectiveFareForRider(null)
+            val newRiderFare = if (pendingNewRiderName != null) effectiveFareForRider(null) else 0.0
+            return form.selectedRiderIds.sumOf { id -> effectiveFareForRider(id) } + newRiderFare
         }
 
     /**
@@ -118,6 +133,8 @@ data class LogTripUiState(
             return if (dist > 0.0 && kmPerL > 0.0) dist / kmPerL else 0.0
         }
 }
+
+internal const val MAX_RECURRENCE_INTERVAL = 365
 
 @HiltViewModel
 class LogTripViewModel @Inject constructor(
@@ -157,7 +174,8 @@ class LogTripViewModel @Inject constructor(
         val distanceKm = form.distanceInput.toDoubleOrNull() ?: 0.0
         val tollAmount = form.tollInput.toDoubleOrNull() ?: 0.0
         val parkingAmount = form.parkingInput.toDoubleOrNull() ?: 0.0
-        val effectivePassengers = form.selectedRiderIds.size.coerceAtLeast(1)
+        val hasNewRider = LogTripUiState(form = form, savedRiders = riders).pendingNewRiderName != null
+        val effectivePassengers = (form.selectedRiderIds.size + if (hasNewRider) 1 else 0).coerceAtLeast(1)
 
         val customMileageKmPerL = parseCustomMileageKmPerL(
             rawInput = form.customFuelConsumptionInput,
@@ -199,16 +217,33 @@ class LogTripViewModel @Inject constructor(
         initialValue = LogTripUiState()
     )
 
+    /** The form as it was opened, to tell whether closing it would lose anything. */
+    private var openedForm = formState.value
+    private var preparedRequestKey: Long? = null
+    private var saveJob: Job? = null
+
     init {
         if (editingTripIdArg != null) {
             loadExistingTrip(editingTripIdArg)
         }
     }
 
+    fun hasUnsavedChanges(): Boolean = formState.value.withoutMessages() != openedForm.withoutMessages()
+
+    private fun LogTripFormState.withoutMessages() = copy(
+        statusMessage = null,
+        isError = false,
+        isCreatingNewRider = false,
+        isDetailedTelemetryExpanded = false
+    )
+
     /**
      * Prepares the form when opening the slide-up Log/Edit Trip Bottom Sheet.
+     * A [requestKey] that was already prepared keeps what the user typed, e.g. after a rotation.
      */
-    fun prepareSheet(tripId: Long?) {
+    fun prepareSheet(tripId: Long?, requestKey: Long) {
+        if (preparedRequestKey == requestKey) return
+        preparedRequestKey = requestKey
         val validId = tripId?.takeIf { it > 0L }
         if (validId == null) {
             formState.value = LogTripFormState(tripDateMillis = System.currentTimeMillis())
@@ -216,6 +251,7 @@ class LogTripViewModel @Inject constructor(
             formState.value = LogTripFormState(editingTripId = validId)
             loadExistingTrip(validId)
         }
+        openedForm = formState.value
     }
 
     private fun loadExistingTrip(tripId: Long) {
@@ -279,8 +315,8 @@ class LogTripViewModel @Inject constructor(
                     selectedVehicleName = matchedProfile.name,
                     selectedRiderId = existing.riderId,
                     selectedRiderIds = riderIds,
-                    riderNameInput = existing.riderName,
-                    riderPhoneInput = existing.riderPhone.orEmpty(),
+                    riderNameInput = "",
+                    riderPhoneInput = "",
                     isCreatingNewRider = false,
                     distanceInput = trimTrailingZeros(existing.distanceKm),
                     tollInput = if (existing.tollAmount > 0.0) trimTrailingZeros(existing.tollAmount) else "",
@@ -307,6 +343,7 @@ class LogTripViewModel @Inject constructor(
                     isDetailedTelemetryExpanded = true
                 )
             }
+            openedForm = formState.value
         }
     }
 
@@ -339,15 +376,9 @@ class LogTripViewModel @Inject constructor(
             if (!updatedIds.add(rider.id)) {
                 updatedIds.remove(rider.id)
             }
-            val primaryId = updatedIds.lastOrNull()
-            val newCount = updatedIds.size.coerceAtLeast(1)
             current.copy(
-                selectedRiderId = primaryId,
+                selectedRiderId = updatedIds.lastOrNull(),
                 selectedRiderIds = updatedIds,
-                riderNameInput = if (primaryId == rider.id) rider.name else current.riderNameInput,
-                riderPhoneInput = if (primaryId == rider.id) rider.phone.orEmpty() else current.riderPhoneInput,
-                passengerCount = newCount,
-                isCreatingNewRider = false,
                 statusMessage = null,
                 isError = false
             )
@@ -358,10 +389,8 @@ class LogTripViewModel @Inject constructor(
         formState.update {
             it.copy(
                 isCreatingNewRider = isNew,
-                selectedRiderId = if (isNew) null else it.selectedRiderId,
-                selectedRiderIds = if (isNew) emptySet() else it.selectedRiderIds,
-                riderNameInput = if (isNew) "" else it.riderNameInput,
-                riderPhoneInput = if (isNew) "" else it.riderPhoneInput,
+                riderNameInput = "",
+                riderPhoneInput = "",
                 statusMessage = null,
                 isError = false
             )
@@ -395,7 +424,6 @@ class LogTripViewModel @Inject constructor(
                 current.copy(
                     selectedRiderId = created.id,
                     selectedRiderIds = nextIds,
-                    passengerCount = nextIds.size.coerceAtLeast(1),
                     riderNameInput = "",
                     riderPhoneInput = "",
                     isCreatingNewRider = false,
@@ -628,7 +656,8 @@ class LogTripViewModel @Inject constructor(
     }
 
     fun onRecurrenceIntervalChange(raw: String) {
-        val digits = raw.filter { it.isDigit() }.take(3)
+        val digits = raw.filter { it.isDigit() }.trimStart('0').take(3)
+            .let { typed -> if ((typed.toIntOrNull() ?: 0) > MAX_RECURRENCE_INTERVAL) "$MAX_RECURRENCE_INTERVAL" else typed }
         formState.update {
             it.copy(recurrenceIntervalInput = digits, statusMessage = null, isError = false)
         }
@@ -637,7 +666,7 @@ class LogTripViewModel @Inject constructor(
     fun onStepRecurrenceInterval(delta: Int) {
         formState.update { current ->
             val currentVal = current.recurrenceIntervalInput.toIntOrNull() ?: 1
-            val nextVal = (currentVal + delta).coerceIn(1, 365)
+            val nextVal = (currentVal + delta).coerceIn(1, MAX_RECURRENCE_INTERVAL)
             current.copy(
                 recurrenceIntervalInput = nextVal.toString(),
                 statusMessage = null,
@@ -712,11 +741,11 @@ class LogTripViewModel @Inject constructor(
 
     fun saveTrip(onSuccess: () -> Unit) {
         val current = uiState.value
-        val riderName = current.form.riderNameInput.trim()
+        val newRiderName = current.pendingNewRiderName
         val riderPhone = current.form.riderPhoneInput.trim().takeIf { it.isNotEmpty() }
         val distanceKm = current.form.distanceInput.toDoubleOrNull()
 
-        if (current.form.selectedRiderIds.isEmpty() && riderName.isBlank()) {
+        if (!current.hasAnyRider) {
             formState.update {
                 it.copy(
                     statusMessage = "Please select one or more passengers or enter a passenger name.",
@@ -736,7 +765,9 @@ class LogTripViewModel @Inject constructor(
             return
         }
 
-        viewModelScope.launch {
+        // A second tap while the first save is still running would log the trip twice.
+        if (saveJob?.isActive == true) return
+        saveJob = viewModelScope.launch {
             val calc = current.liveFareResult
             val now = System.currentTimeMillis()
             val tripDate = current.form.tripDateMillis
@@ -755,7 +786,7 @@ class LogTripViewModel @Inject constructor(
             val customMaintenance = current.form.customMaintenanceInput.toDoubleOrNull()?.takeIf { it >= 0.0 }
 
             val isRecurring = current.form.isRecurring && current.form.recurrenceUnit != RecurrenceUnit.NONE
-            val recurrenceInterval = (current.form.recurrenceIntervalInput.toIntOrNull() ?: 1).coerceIn(1, 365)
+            val recurrenceInterval = (current.form.recurrenceIntervalInput.toIntOrNull() ?: 1).coerceIn(1, MAX_RECURRENCE_INTERVAL)
             val recurrenceUnit = if (isRecurring) current.form.recurrenceUnit else RecurrenceUnit.NONE
             val recurrenceEndDate = if (isRecurring) current.form.recurrenceEndDate else null
             val nextOccurrenceDate = if (isRecurring) {
@@ -774,11 +805,9 @@ class LogTripViewModel @Inject constructor(
             }
 
             // Resolve the target passenger list for this grouped trip
-            val targetRiders: List<Rider> = if (current.form.selectedRiderIds.isNotEmpty() && !current.form.isCreatingNewRider) {
-                current.form.selectedRiderIds.mapNotNull { id -> riderRepository.getRiderById(id) }
-            } else {
-                listOf(riderRepository.getOrCreateRiderByName(riderName, riderPhone))
-            }
+            val selectedRiders = current.form.selectedRiderIds.mapNotNull { id -> riderRepository.getRiderById(id) }
+            val newRider = newRiderName?.let { riderRepository.getOrCreateRiderByName(it, riderPhone) }
+            val targetRiders: List<Rider> = selectedRiders + listOfNotNull(newRider)
 
             if (targetRiders.isEmpty()) {
                 formState.update {
@@ -796,6 +825,15 @@ class LogTripViewModel @Inject constructor(
             if (current.form.editingTripId != null) {
                 val existingByRiderId = current.form.existingGroupTrips.associateBy { it.riderId }
                 val targetRiderIdSet = targetRiders.map { it.id }.toSet()
+                val chosenStatus = when {
+                    effectiveIsWaived -> PaymentStatus.WAIVED
+                    effectiveIsPaid -> PaymentStatus.PAID
+                    else -> PaymentStatus.UNPAID
+                }
+                val restatedTripIds = current.form.existingGroupTrips
+                    .sharesToChange(chosenStatus)
+                    .map { it.id }
+                    .toSet()
 
                 // Remove any passenger rows that were unchecked from the group
                 current.form.existingGroupTrips
@@ -808,6 +846,8 @@ class LogTripViewModel @Inject constructor(
                 targetRiders.forEach { rider ->
                     val existingRow = existingByRiderId[rider.id]
                     val effectiveRiderFare = current.effectiveFareForRider(rider.id)
+                    // Riders on one trip can have different statuses, and editing the trip keeps them.
+                    val keptRow = existingRow?.takeIf { it.id !in restatedTripIds }
                     val rowTrip = Trip(
                         id = existingRow?.id ?: 0L,
                         tripGroupId = groupId,
@@ -820,11 +860,11 @@ class LogTripViewModel @Inject constructor(
                         tollAmount = calc.effectiveTollAmount,
                         parkingAmount = calc.parkingAmount,
                         calculatedFare = effectiveRiderFare,
-                        isPaid = effectiveIsPaid,
-                        isWaived = effectiveIsWaived,
+                        isPaid = keptRow?.isPaid ?: effectiveIsPaid,
+                        isWaived = keptRow?.isWaived ?: effectiveIsWaived,
                         tripDate = tripDate,
                         arrivalDate = existingRow?.arrivalDate,
-                        settledDate = if (effectiveIsPaid) (existingRow?.settledDate ?: settledDate) else null,
+                        settledDate = if (keptRow != null) keptRow.settledDate else settledDate,
                         passengerCount = targetRiders.size,
                         fuelCost = calc.actualFuelCost,
                         maintenanceAmount = calc.maintenanceSurcharge,
@@ -909,7 +949,8 @@ class LogTripViewModel @Inject constructor(
     }
 
     private fun sanitizeDecimalInput(raw: String): String {
-        val cleaned = raw.filter { it.isDigit() || it == '.' }
+        // Some keyboards only offer a comma as the decimal key.
+        val cleaned = raw.replace(',', '.').filter { it.isDigit() || it == '.' }
         val firstDot = cleaned.indexOf('.')
         return if (firstDot == -1) {
             cleaned

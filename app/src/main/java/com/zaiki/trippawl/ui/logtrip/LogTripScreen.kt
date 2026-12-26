@@ -2,6 +2,8 @@ package com.zaiki.trippawl.ui.logtrip
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import androidx.activity.compose.BackHandler
+import androidx.annotation.StyleRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,18 +29,21 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -52,15 +57,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zaiki.trippawl.domain.model.FuelEfficiencyUnit
+import com.zaiki.trippawl.R
 import com.zaiki.trippawl.domain.model.RecurrenceUnit
+import com.zaiki.trippawl.domain.model.computeNextOccurrenceMillis
 import com.zaiki.trippawl.ui.components.ZaikiBentoCard
+import com.zaiki.trippawl.ui.components.ZaikiConfirmDialog
 import com.zaiki.trippawl.ui.components.ZaikiDetailPanel
 import com.zaiki.trippawl.ui.components.ZaikiFilterChip
 import com.zaiki.trippawl.ui.components.ZaikiFormField
@@ -71,14 +89,16 @@ import com.zaiki.trippawl.ui.components.ZaikiSecondaryButton
 import com.zaiki.trippawl.ui.components.zaikiSquishClickable
 import com.zaiki.trippawl.ui.dashboard.formatDecimal
 import com.zaiki.trippawl.ui.dashboard.formatMoney
+import com.zaiki.trippawl.ui.glass.ZaikiGlassDropdownMenu
+import com.zaiki.trippawl.ui.glass.ZaikiGlassSheet
 import com.zaiki.trippawl.ui.theme.ZaikiDimens
 import com.zaiki.trippawl.ui.theme.ZaikiRadii
 import com.zaiki.trippawl.ui.theme.ZaikiThemeTokens
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 private enum class LogTripMilestoneStep(val stepNumber: Int, val label: String) {
     DETAILS(1, "DETAILS"),
@@ -100,24 +120,47 @@ fun LogTripBottomSheet(
     viewModel: LogTripViewModel,
     onDismiss: () -> Unit
 ) {
-    val colors = ZaikiThemeTokens.colors
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showDiscardDialog by remember { mutableStateOf(false) }
+    val requestClose = {
+        if (viewModel.hasUnsavedChanges()) showDiscardDialog = true else onDismiss()
+    }
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { target ->
+            val mayMove = target != SheetValue.Hidden || !viewModel.hasUnsavedChanges()
+            if (!mayMove) showDiscardDialog = true
+            mayMove
+        }
+    )
 
     LaunchedEffect(tripId, requestKey) {
-        viewModel.prepareSheet(tripId)
+        viewModel.prepareSheet(tripId, requestKey)
     }
 
-    ModalBottomSheet(
+    ZaikiGlassSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colors.sheetBg,
-        contentColor = colors.textPrimary,
-        scrimColor = colors.scrim
+        sheetState = sheetState
     ) {
+        BackHandler(onBack = requestClose)
         LogTripFormContent(
             viewModel = viewModel,
-            onCloseOrSaved = onDismiss,
+            onClose = requestClose,
+            onFinished = onDismiss,
             isBottomSheet = true
+        )
+    }
+
+    if (showDiscardDialog) {
+        ZaikiConfirmDialog(
+            title = if (tripId == null) "Discard this trip?" else "Discard your changes?",
+            message = "What you entered has not been saved.",
+            confirmLabel = "Discard",
+            dismissLabel = "Keep editing",
+            onConfirm = {
+                showDiscardDialog = false
+                onDismiss()
+            },
+            onDismiss = { showDiscardDialog = false }
         )
     }
 }
@@ -133,7 +176,8 @@ fun LogTripScreen(
 ) {
     LogTripFormContent(
         viewModel = viewModel,
-        onCloseOrSaved = onNavigateBack,
+        onClose = onNavigateBack,
+        onFinished = onNavigateBack,
         isBottomSheet = false,
         modifier = modifier
     )
@@ -143,7 +187,8 @@ fun LogTripScreen(
 @Composable
 private fun LogTripFormContent(
     viewModel: LogTripViewModel,
-    onCloseOrSaved: () -> Unit,
+    onClose: () -> Unit,
+    onFinished: () -> Unit,
     isBottomSheet: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -158,8 +203,7 @@ private fun LogTripFormContent(
     // Step 2 (FUEL): Requires distance > 0 km.
     // Step 3 (SPLIT): Requires at least 1 selected rider or new rider name entered.
     val isStep1FuelValid = (uiState.form.distanceInput.toDoubleOrNull() ?: 0.0) > 0.0
-    val isStep2SplitValid = uiState.form.selectedRiderIds.isNotEmpty() ||
-        uiState.form.riderNameInput.trim().isNotEmpty()
+    val isStep2SplitValid = uiState.hasAnyRider
 
     val maxAllowedPageIndex = when {
         !isStep1FuelValid -> 1
@@ -201,17 +245,17 @@ private fun LogTripFormContent(
             Box(
                 modifier = Modifier
                     .size(38.dp)
-                    .zaikiSquishClickable(onClick = onCloseOrSaved)
+                    .zaikiSquishClickable(onClick = onClose)
                     .clip(ZaikiRadii.Button)
                     .background(colors.surfaceChip)
                     .border(BorderStroke(1.dp, colors.borderChip), ZaikiRadii.Button),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "X",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.textPrimary,
-                    fontWeight = FontWeight.Bold
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Close",
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -232,13 +276,13 @@ private fun LogTripFormContent(
                 Text(
                     text = if (uiState.form.isWaived) "WAIVED TRIP (FREE)" else "YOU'LL COLLECT",
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (uiState.form.isWaived) colors.highlight else colors.textMuted,
+                    color = if (uiState.form.isWaived) colors.highlightText else colors.textMuted,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
                     text = formatMoney(currency, uiState.totalYouWillCollect),
                     style = MaterialTheme.typography.headlineMedium,
-                    color = if (uiState.form.isWaived) colors.highlight else colors.available,
+                    color = if (uiState.form.isWaived) colors.highlightText else colors.available,
                     fontWeight = FontWeight.ExtraBold
                 )
             }
@@ -256,9 +300,9 @@ private fun LogTripFormContent(
                         pagerState.animateScrollToPage(targetIndex)
                     }
                 } else if (targetIndex == 2 && !isStep1FuelValid) {
-                    viewModel.setValidationHint("Please enter trip distance (> 0 km) in FUEL first.")
+                    viewModel.setValidationHint("Enter the trip distance in step 2 first.")
                 } else if (targetIndex == 3 && !isStep2SplitValid) {
-                    viewModel.setValidationHint("Please select at least 1 rider in SPLIT first.")
+                    viewModel.setValidationHint("Choose at least one rider in step 3 first.")
                 }
             },
             modifier = Modifier
@@ -292,7 +336,7 @@ private fun LogTripFormContent(
                         viewModel = viewModel,
                         currency = currency,
                         isEditing = isEditing,
-                        onDeleted = onCloseOrSaved
+                        onDeleted = onFinished
                     )
                 }
             }
@@ -328,7 +372,7 @@ private fun LogTripFormContent(
                 text = if (currentStepIndex == 0) "Cancel" else "Back",
                 onClick = {
                     if (currentStepIndex == 0) {
-                        onCloseOrSaved()
+                        onClose()
                     } else {
                         coroutineScope.launch {
                             pagerState.animateScrollToPage(currentStepIndex - 1)
@@ -366,7 +410,7 @@ private fun LogTripFormContent(
                             }
                         }
                         3 -> {
-                            viewModel.saveTrip(onSuccess = onCloseOrSaved)
+                            viewModel.saveTrip(onSuccess = onFinished)
                         }
                     }
                 },
@@ -403,7 +447,11 @@ private fun MilestoneStepperBar(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .zaikiSquishClickable(onClick = { onStepClick(index) })
+                        .zaikiSquishClickable(role = Role.Tab, onClick = { onStepClick(index) })
+                        .semantics {
+                            selected = isCurrent
+                            if (isCompleted) stateDescription = "Completed"
+                        }
                         .padding(horizontal = 2.dp)
                 ) {
                     Box(
@@ -412,7 +460,7 @@ private fun MilestoneStepperBar(
                             .clip(CircleShape)
                             .background(
                                 when {
-                                    isCompleted -> colors.highlight
+                                    isCompleted -> colors.highlightFill
                                     isCurrent -> colors.accentWash
                                     else -> colors.surfaceChip
                                 }
@@ -435,7 +483,7 @@ private fun MilestoneStepperBar(
                             style = MaterialTheme.typography.labelMedium,
                             color = when {
                                 isCompleted -> Color.White
-                                isCurrent -> colors.highlight
+                                isCurrent -> colors.highlightText
                                 else -> colors.textMuted
                             },
                             fontWeight = FontWeight.ExtraBold
@@ -445,7 +493,7 @@ private fun MilestoneStepperBar(
                     Text(
                         text = step.label,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isCurrent || isCompleted) colors.highlight else colors.textMuted,
+                        color = if (isCurrent || isCompleted) colors.highlightText else colors.textMuted,
                         fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.Medium
                     )
                 }
@@ -483,6 +531,7 @@ private fun Step1DetailsCard(
 ) {
     val colors = ZaikiThemeTokens.colors
     val context = LocalContext.current
+    val pickerTheme = pickerThemeRes()
     val dateFormat = remember { SimpleDateFormat("dd-MM-yyyy", Locale.US) }
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.US) }
     val currentTripDate = Date(uiState.form.tripDateMillis)
@@ -514,6 +563,7 @@ private fun Step1DetailsCard(
                             }
                             DatePickerDialog(
                                 context,
+                                pickerTheme,
                                 { _, year, month, dayOfMonth ->
                                     viewModel.onTripDateSelected(year, month, dayOfMonth)
                                 },
@@ -538,10 +588,11 @@ private fun Step1DetailsCard(
                             color = colors.textPrimary,
                             fontWeight = FontWeight.SemiBold
                         )
-                        Text(
-                            text = "Date",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textMuted
+                        Icon(
+                            imageVector = Icons.Default.DateRange,
+                            contentDescription = "Change date",
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -552,7 +603,8 @@ private fun Step1DetailsCard(
                     label = "Title (optional)",
                     value = uiState.form.tripNameInput,
                     onValueChange = viewModel::onTripNameChange,
-                    placeholder = "e.g. Trip to KL"
+                    placeholder = "e.g. Trip to KL",
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
                 )
             }
         }
@@ -563,7 +615,7 @@ private fun Step1DetailsCard(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             ZaikiFilterChip(
-                label = timeFormat.format(currentTripDate),
+                label = "Time ${timeFormat.format(currentTripDate)}",
                 selected = true,
                 onClick = {
                     val cal = Calendar.getInstance().apply {
@@ -571,6 +623,7 @@ private fun Step1DetailsCard(
                     }
                     TimePickerDialog(
                         context,
+                        pickerTheme,
                         { _, hourOfDay, minute ->
                             viewModel.onTripTimeSelected(hourOfDay, minute)
                         },
@@ -619,7 +672,7 @@ private fun Step1DetailsCard(
         // Repeats Section: One-off vs Customizable Recurring Schedule
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = "Repeats",
+                text = "Schedule",
                 style = MaterialTheme.typography.titleSmall,
                 color = colors.textPrimary,
                 fontWeight = FontWeight.Bold
@@ -634,7 +687,7 @@ private fun Step1DetailsCard(
                     onClick = { viewModel.onToggleRecurring(false) }
                 )
                 ZaikiFilterChip(
-                    label = "Repeats Schedule",
+                    label = "Repeats",
                     selected = isRecurring,
                     onClick = { viewModel.onToggleRecurring(true) }
                 )
@@ -645,6 +698,7 @@ private fun Step1DetailsCard(
                 CustomRepeatScheduleCard(
                     intervalInput = uiState.form.recurrenceIntervalInput,
                     unit = uiState.form.recurrenceUnit,
+                    tripDateMillis = uiState.form.tripDateMillis,
                     endDateMillis = uiState.form.recurrenceEndDate,
                     onIntervalChange = viewModel::onRecurrenceIntervalChange,
                     onStepInterval = viewModel::onStepRecurrenceInterval,
@@ -653,7 +707,7 @@ private fun Step1DetailsCard(
                 )
             } else {
                 Text(
-                    text = "A one-off trip. Select 'Repeats Schedule' to repeat every X days, weeks, months or years.",
+                    text = "Choose \"Repeats\" to log this trip again automatically on a schedule.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textMuted
                 )
@@ -683,7 +737,7 @@ private fun Step1DetailsCard(
             }
             if (availableVehicles.size == 1) {
                 Text(
-                    text = "Add more car profiles anytime in Settings -> Vehicle Telemetry.",
+                    text = "Add more cars in Settings.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textMuted
                 )
@@ -695,7 +749,8 @@ private fun Step1DetailsCard(
             label = "Trip Notes (optional)",
             value = uiState.form.tripNotesInput,
             onValueChange = viewModel::onTripNotesChange,
-            placeholder = "e.g. Picked up at LRT station, split highway toll"
+            placeholder = "e.g. Picked up at the LRT",
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
         )
     }
 }
@@ -715,6 +770,7 @@ private fun Step2FuelCard(
     currency: String
 ) {
     val colors = ZaikiThemeTokens.colors
+    val focusManager = LocalFocusManager.current
     val calc = uiState.liveFareResult
     val activeCar = uiState.selectedVehicleProfile
     var showTollParkingOverrides by remember {
@@ -761,6 +817,7 @@ private fun Step2FuelCard(
                     label = "COST",
                     value = fuelCostText,
                     onValueChange = viewModel::onFuelCostFigureChange,
+                    keepsDraftWhileFocused = true,
                     placeholder = "0",
                     suffix = currency,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -770,6 +827,7 @@ private fun Step2FuelCard(
                     label = "LITERS",
                     value = litersText,
                     onValueChange = viewModel::onFuelLitersFigureChange,
+                    keepsDraftWhileFocused = true,
                     placeholder = "0",
                     suffix = "L",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -819,7 +877,10 @@ private fun Step2FuelCard(
                 ZaikiFilterChip(
                     label = "$presetKm km",
                     selected = uiState.form.distanceInput == presetKm,
-                    onClick = { viewModel.onDistanceChange(presetKm) }
+                    onClick = {
+                        focusManager.clearFocus()
+                        viewModel.onDistanceChange(presetKm)
+                    }
                 )
             }
         }
@@ -829,6 +890,7 @@ private fun Step2FuelCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .zaikiSquishClickable { showTollParkingOverrides = !showTollParkingOverrides }
+                .semantics { stateDescription = if (showTollParkingOverrides) "Expanded" else "Collapsed" }
                 .clip(ZaikiRadii.InputField)
                 .background(colors.surfaceChip)
                 .border(BorderStroke(1.dp, colors.borderChip), ZaikiRadii.InputField)
@@ -840,15 +902,17 @@ private fun Step2FuelCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Add toll or parking fees (optional)",
+                    text = "Toll and parking (optional)",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textBody,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
                 )
+                Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = if (showTollParkingOverrides) "Hide" else "Show",
                     style = MaterialTheme.typography.labelSmall,
-                    color = colors.highlight,
+                    color = colors.highlightText,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -898,6 +962,7 @@ private fun Step3SplitCard(
     currency: String
 ) {
     val colors = ZaikiThemeTokens.colors
+    val focusManager = LocalFocusManager.current
     val calc = uiState.liveFareResult
     val selectedRiders = uiState.savedRiders.filter { it.id in uiState.form.selectedRiderIds }
 
@@ -915,8 +980,7 @@ private fun Step3SplitCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 uiState.savedRiders.forEach { rider ->
-                    val isSelected = !uiState.form.isCreatingNewRider &&
-                        (rider.id in uiState.form.selectedRiderIds)
+                    val isSelected = rider.id in uiState.form.selectedRiderIds
                     ZaikiFilterChip(
                         label = rider.name,
                         selected = isSelected,
@@ -926,7 +990,7 @@ private fun Step3SplitCard(
                 ZaikiFilterChip(
                     label = "+ New Rider",
                     selected = uiState.form.isCreatingNewRider,
-                    onClick = { viewModel.setCreatingNewRider(true) }
+                    onClick = { viewModel.setCreatingNewRider(!uiState.form.isCreatingNewRider) }
                 )
             }
         }
@@ -937,7 +1001,8 @@ private fun Step3SplitCard(
                     label = "New Passenger Name *",
                     value = uiState.form.riderNameInput,
                     onValueChange = viewModel::onRiderNameChange,
-                    placeholder = "e.g., Aiman"
+                    placeholder = "e.g., Aiman",
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words)
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
@@ -946,7 +1011,7 @@ private fun Step3SplitCard(
                     verticalAlignment = Alignment.Bottom
                 ) {
                     ZaikiFormField(
-                        label = "WhatsApp / Phone (Optional)",
+                        label = "Phone (optional)",
                         value = uiState.form.riderPhoneInput,
                         onValueChange = viewModel::onRiderPhoneChange,
                         placeholder = "e.g., +60123456789",
@@ -976,17 +1041,17 @@ private fun Step3SplitCard(
             fontWeight = FontWeight.Bold
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             ZaikiFilterChip(
-                label = "Auto Split (${formatMoney(currency, calc.riderShare)}/pax)",
+                label = "Auto split",
                 selected = !uiState.form.isCustomSplitOverride,
                 onClick = { viewModel.onToggleCustomSplitOverride(false) }
             )
             ZaikiFilterChip(
-                label = "Custom Payment Override",
+                label = "Custom amount",
                 selected = uiState.form.isCustomSplitOverride,
                 onClick = { viewModel.onToggleCustomSplitOverride(true) }
             )
@@ -1020,10 +1085,11 @@ private fun Step3SplitCard(
                             color = colors.textMuted
                         )
                     }
+                    Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = "${formatMoney(currency, calc.riderShare)}/pax",
                         style = MaterialTheme.typography.titleMedium,
-                        color = colors.highlight,
+                        color = colors.highlightText,
                         fontWeight = FontWeight.ExtraBold
                     )
                 }
@@ -1035,7 +1101,7 @@ private fun Step3SplitCard(
                 contentPadding = PaddingValues(12.dp)
             ) {
                 ZaikiFormField(
-                    label = "Set Payment Value per Rider ($currency)",
+                    label = "Each rider pays",
                     value = uiState.form.customFarePerRiderInput,
                     onValueChange = viewModel::onCustomFarePerRiderChange,
                     placeholder = formatDecimal(calc.riderShare),
@@ -1054,7 +1120,10 @@ private fun Step3SplitCard(
                         ZaikiFilterChip(
                             label = "$currency $presetRm",
                             selected = uiState.form.customFarePerRiderInput == presetRm,
-                            onClick = { viewModel.onCustomFarePerRiderChange(presetRm) }
+                            onClick = {
+                                focusManager.clearFocus()
+                                viewModel.onCustomFarePerRiderChange(presetRm)
+                            }
                         )
                     }
                 }
@@ -1065,9 +1134,9 @@ private fun Step3SplitCard(
                     ZaikiHairlineDivider()
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Individual Rider Payment Overrides",
+                        text = "Or set each rider separately",
                         style = MaterialTheme.typography.labelSmall,
-                        color = colors.highlight
+                        color = colors.highlightText
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1093,6 +1162,7 @@ private fun Step3SplitCard(
                                     onValueChange = {
                                         viewModel.onCustomFareForSpecificRiderChange(rider.id, it)
                                     },
+                                    keepsDraftWhileFocused = true,
                                     placeholder = formatDecimal(calc.riderShare),
                                     suffix = currency,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -1133,7 +1203,7 @@ private fun Step3SplitCard(
             PaymentToggleOption(
                 label = "Waived",
                 selected = uiState.form.isWaived,
-                activeColor = colors.highlight,
+                activeColor = colors.highlightText,
                 onClick = { viewModel.onPaymentStatusSelect(isPaid = true, isWaived = true) },
                 modifier = Modifier.weight(1f)
             )
@@ -1158,8 +1228,9 @@ private fun Step4ReviewCard(
     val calc = uiState.liveFareResult
     val dateFormat = remember { SimpleDateFormat("dd-MM-yyyy", Locale.US) }
     val selectedRiders = uiState.savedRiders.filter { it.id in uiState.form.selectedRiderIds }
-    val ridersSummary = selectedRiders.joinToString(", ") { it.name }
-        .ifBlank { uiState.form.riderNameInput.trim().ifBlank { "1 Passenger" } }
+    val riderNames = selectedRiders.map { it.name } + listOfNotNull(uiState.pendingNewRiderName)
+    val ridersSummary = riderNames.joinToString(", ").ifBlank { "1 Passenger" }
+    var showDeleteDialog by remember { mutableStateOf(false) }
 
     val repeatsLabel = if (!uiState.form.isRecurring) {
         "One-off"
@@ -1176,7 +1247,12 @@ private fun Step4ReviewCard(
     }
 
     val splitSummaryLabel = if (uiState.form.isCustomSplitOverride) {
-        "Custom (${formatMoney(currency, uiState.effectiveFareForRider(selectedRiders.firstOrNull()?.id))}/pax)"
+        val fares = selectedRiders.map { uiState.effectiveFareForRider(it.id) }.distinct()
+        if (fares.size > 1) {
+            "Custom (set per rider)"
+        } else {
+            "Custom (${formatMoney(currency, fares.firstOrNull() ?: uiState.effectiveFareForRider())}/pax)"
+        }
     } else {
         "Auto (${formatMoney(currency, calc.riderShare)}/pax)"
     }
@@ -1330,13 +1406,13 @@ private fun Step4ReviewCard(
                 Text(
                     text = if (uiState.form.isWaived) "WAIVED TRIP (FREE)" else "YOU'LL COLLECT",
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (uiState.form.isWaived) colors.highlight else colors.textMuted,
+                    color = if (uiState.form.isWaived) colors.highlightText else colors.textMuted,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
                     text = formatMoney(currency, uiState.totalYouWillCollect),
                     style = MaterialTheme.typography.headlineMedium,
-                    color = if (uiState.form.isWaived) colors.highlight else colors.available,
+                    color = if (uiState.form.isWaived) colors.highlightText else colors.available,
                     fontWeight = FontWeight.ExtraBold
                 )
             }
@@ -1344,12 +1420,26 @@ private fun Step4ReviewCard(
 
         if (isEditing) {
             ZaikiSecondaryButton(
-                text = "Delete Grouped Trip",
-                onClick = { viewModel.deleteEditingTrip(onDeleted = onDeleted) },
+                text = "Delete trip",
+                onClick = { showDeleteDialog = true },
+                isDestructive = true,
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 11.dp)
             )
         }
+    }
+
+    if (showDeleteDialog) {
+        ZaikiConfirmDialog(
+            title = "Delete this trip?",
+            message = tripDeletionWarning(uiState.form.existingGroupTrips.map { it.riderName }),
+            confirmLabel = "Delete trip",
+            onConfirm = {
+                showDeleteDialog = false
+                viewModel.deleteEditingTrip(onDeleted = onDeleted)
+            },
+            onDismiss = { showDeleteDialog = false }
+        )
     }
 }
 
@@ -1362,7 +1452,7 @@ private fun ReviewKeyValueRow(
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.Top
     ) {
         Text(
             text = label,
@@ -1375,8 +1465,10 @@ private fun ReviewKeyValueRow(
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textPrimary,
             fontWeight = FontWeight.ExtraBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            textAlign = TextAlign.End,
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
     }
 }
@@ -1396,7 +1488,8 @@ private fun PaymentToggleOption(
 
     Box(
         modifier = modifier
-            .zaikiSquishClickable(onClick = onClick)
+            .zaikiSquishClickable(role = Role.RadioButton, onClick = onClick)
+            .semantics { this.selected = selected }
             .clip(ZaikiRadii.Button)
             .background(bgColor)
             .border(BorderStroke(1.dp, borderColor), ZaikiRadii.Button)
@@ -1412,10 +1505,13 @@ private fun PaymentToggleOption(
     }
 }
 
+/** How often the trip repeats and when it stops, with the next date spelled out as a check. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CustomRepeatScheduleCard(
     intervalInput: String,
     unit: RecurrenceUnit,
+    tripDateMillis: Long,
     endDateMillis: Long?,
     onIntervalChange: (String) -> Unit,
     onStepInterval: (Int) -> Unit,
@@ -1424,200 +1520,235 @@ private fun CustomRepeatScheduleCard(
 ) {
     val context = LocalContext.current
     val colors = ZaikiThemeTokens.colors
-    var unitMenuExpanded by remember { mutableStateOf(false) }
+    val pickerTheme = pickerThemeRes()
+    val endDateFormat = remember { SimpleDateFormat("d MMM yyyy", Locale.getDefault()) }
+    val nextDateFormat = remember { SimpleDateFormat("EEE, d MMM yyyy", Locale.getDefault()) }
 
-    val intervalVal = (intervalInput.toIntOrNull() ?: 1).coerceAtLeast(1)
-    val unitWord = if (intervalVal == 1) unit.singular else unit.plural
+    val interval = (intervalInput.toIntOrNull() ?: 1).coerceAtLeast(1)
+    val nextTripMillis = computeNextOccurrenceMillis(tripDateMillis, interval, unit)
+    val endsBeforeNextTrip = endDateMillis != null && nextTripMillis != null && nextTripMillis > endDateMillis
 
-    val endCal = Calendar.getInstance().apply {
-        if (endDateMillis != null) timeInMillis = endDateMillis
-    }
-    val datePickerDialog = remember(context, endDateMillis) {
+    val pickEndDate = {
+        val shownDate = Calendar.getInstance().apply {
+            timeInMillis = endDateMillis ?: nextTripMillis ?: tripDateMillis
+        }
         DatePickerDialog(
             context,
+            pickerTheme,
             { _, year, month, dayOfMonth ->
-                val cal = Calendar.getInstance().apply {
-                    set(Calendar.YEAR, year)
-                    set(Calendar.MONTH, month)
-                    set(Calendar.DAY_OF_MONTH, dayOfMonth)
-                    set(Calendar.HOUR_OF_DAY, 23)
-                    set(Calendar.MINUTE, 59)
-                    set(Calendar.SECOND, 59)
-                }
-                onEndDateChange(cal.timeInMillis)
+                val endOfDay = Calendar.getInstance().apply { set(year, month, dayOfMonth, 23, 59, 59) }
+                onEndDateChange(endOfDay.timeInMillis)
             },
-            endCal.get(Calendar.YEAR),
-            endCal.get(Calendar.MONTH),
-            endCal.get(Calendar.DAY_OF_MONTH)
-        )
+            shownDate.get(Calendar.YEAR),
+            shownDate.get(Calendar.MONTH),
+            shownDate.get(Calendar.DAY_OF_MONTH)
+        ).apply { datePicker.minDate = tripDateMillis }.show()
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF13151A))
-            .border(1.dp, colors.borderHairline, RoundedCornerShape(18.dp))
-            .padding(vertical = 18.dp, horizontal = 16.dp)
-    ) {
-        Column(
+    ZaikiDetailPanel(contentPadding = PaddingValues(14.dp)) {
+        RepeatFieldLabel("Repeat every")
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // First Row: "Repeat every [ 1 ] [ month v ]"
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "Repeat every",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.textPrimary
+            IntervalStepper(
+                input = intervalInput,
+                interval = interval,
+                onInputChange = onIntervalChange,
+                onStep = onStepInterval
+            )
+            RecurrenceUnitPicker(
+                unit = unit,
+                isSingular = interval == 1,
+                onUnitChange = onUnitChange,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        RepeatFieldLabel("Ends")
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ZaikiFilterChip(
+                label = "Never",
+                selected = endDateMillis == null,
+                onClick = { onEndDateChange(null) }
+            )
+            ZaikiFilterChip(
+                label = if (endDateMillis == null) "On a date" else "On ${endDateFormat.format(Date(endDateMillis))}",
+                selected = endDateMillis != null,
+                onClick = pickEndDate
+            )
+        }
+
+        if (nextTripMillis != null) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = if (endsBeforeNextTrip) {
+                    "This will not repeat, because the next trip falls after the end date."
+                } else {
+                    "Next trip: ${nextDateFormat.format(Date(nextTripMillis))}"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (endsBeforeNextTrip) colors.unavailable else colors.textMuted
+            )
+        }
+    }
+}
+
+@Composable
+private fun RepeatFieldLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = ZaikiThemeTokens.colors.textPrimary,
+        fontWeight = FontWeight.Bold
+    )
+    Spacer(modifier = Modifier.height(8.dp))
+}
+
+private val RepeatControlHeight = 44.dp
+
+/** Minus, a number that can also be typed, and plus. */
+@Composable
+private fun IntervalStepper(
+    input: String,
+    interval: Int,
+    onInputChange: (String) -> Unit,
+    onStep: (Int) -> Unit
+) {
+    val colors = ZaikiThemeTokens.colors
+    Row(
+        modifier = Modifier
+            .height(RepeatControlHeight)
+            .clip(ZaikiRadii.InputField)
+            .background(colors.inputFill)
+            .border(BorderStroke(1.dp, colors.borderChip), ZaikiRadii.InputField),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        StepperButton(
+            icon = Icons.Default.Remove,
+            description = "Decrease",
+            enabled = interval > 1,
+            onClick = { onStep(-1) }
+        )
+        BasicTextField(
+            value = input,
+            onValueChange = onInputChange,
+            singleLine = true,
+            textStyle = MaterialTheme.typography.titleMedium.copy(
+                color = colors.highlightText,
+                textAlign = TextAlign.Center
+            ),
+            cursorBrush = SolidColor(colors.highlight),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier
+                .width(44.dp)
+                .semantics { contentDescription = "Repeat interval" }
+        )
+        StepperButton(
+            icon = Icons.Default.Add,
+            description = "Increase",
+            enabled = interval < MAX_RECURRENCE_INTERVAL,
+            onClick = { onStep(1) }
+        )
+    }
+}
+
+@Composable
+private fun StepperButton(
+    icon: ImageVector,
+    description: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = ZaikiThemeTokens.colors
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(RepeatControlHeight)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = if (enabled) colors.textPrimary else colors.textFaint,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun RecurrenceUnitPicker(
+    unit: RecurrenceUnit,
+    isSingular: Boolean,
+    onUnitChange: (RecurrenceUnit) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = ZaikiThemeTokens.colors
+    var isExpanded by remember { mutableStateOf(false) }
+    fun nameOf(option: RecurrenceUnit) = if (isSingular) option.singular else option.plural
+
+    Box(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(RepeatControlHeight)
+                .clip(ZaikiRadii.InputField)
+                .background(colors.inputFill)
+                .border(BorderStroke(1.dp, colors.borderChip), ZaikiRadii.InputField)
+                .clickable(role = Role.DropdownList) { isExpanded = true }
+                .padding(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = nameOf(unit),
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.textPrimary,
+                maxLines = 1
+            )
+            Icon(
+                imageVector = Icons.Default.ArrowDropDown,
+                contentDescription = null,
+                tint = colors.textMuted
+            )
+        }
+        ZaikiGlassDropdownMenu(
+            expanded = isExpanded,
+            onDismissRequest = { isExpanded = false }
+        ) {
+            RecurrenceUnit.entries.filter { it != RecurrenceUnit.NONE }.forEach { option ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = nameOf(option),
+                            color = if (option == unit) colors.highlightText else colors.textPrimary
+                        )
+                    },
+                    onClick = {
+                        onUnitChange(option)
+                        isExpanded = false
+                    }
                 )
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                // [ 1 ] chip with steppers
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF22252E))
-                        .border(1.dp, colors.borderHairline, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                ) {
-                    IconButton(
-                        onClick = { onStepInterval(-1) },
-                        enabled = intervalVal > 1,
-                        modifier = Modifier.size(24.dp)
-                    ) {
-                        Text(
-                            text = "-",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (intervalVal > 1) colors.textPrimary else colors.textMuted
-                        )
-                    }
-
-                    Text(
-                        text = "$intervalVal",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.highlight,
-                        modifier = Modifier.padding(horizontal = 6.dp)
-                    )
-
-                    IconButton(
-                        onClick = { onStepInterval(1) },
-                        enabled = intervalVal < 365,
-                        modifier = Modifier.size(24.dp)
-                    ) {
-                        Text(
-                            text = "+",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (intervalVal < 365) colors.textPrimary else colors.textMuted
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                // [ month v ] chip
-                Box {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF22252E))
-                            .border(1.dp, colors.borderHairline, RoundedCornerShape(12.dp))
-                            .clickable { unitMenuExpanded = true }
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = unitWord,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = colors.textPrimary
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.Default.ArrowDropDown,
-                            contentDescription = "Select unit",
-                            tint = colors.textMuted,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    DropdownMenu(
-                        expanded = unitMenuExpanded,
-                        onDismissRequest = { unitMenuExpanded = false }
-                    ) {
-                        listOf(
-                            RecurrenceUnit.DAYS,
-                            RecurrenceUnit.WEEKS,
-                            RecurrenceUnit.MONTHS,
-                            RecurrenceUnit.YEARS
-                        ).forEach { u ->
-                            DropdownMenuItem(
-                                text = { Text(if (intervalVal == 1) u.singular else u.plural) },
-                                onClick = {
-                                    onUnitChange(u)
-                                    unitMenuExpanded = false
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Second Row: "Until Forever" or "Until Oct 24, 2026"
-            val untilText = if (endDateMillis != null) {
-                val formatted = SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(endDateMillis))
-                "Until $formatted"
-            } else {
-                "Until Forever"
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.clickable { datePickerDialog.show() }
-                ) {
-                    Text(
-                        text = untilText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (endDateMillis != null) colors.highlight else colors.textMuted
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(80.dp)
-                            .height(1.dp)
-                            .background(if (endDateMillis != null) colors.highlight else colors.borderHairline)
-                    )
-                }
-
-                if (endDateMillis != null) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    IconButton(
-                        onClick = { onEndDateChange(null) },
-                        modifier = Modifier.size(24.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Reset to Forever",
-                            tint = colors.textMuted,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
             }
         }
     }
+}
+
+/** Says who loses their record of the trip, because one trip is shared by everyone who rode on it. */
+internal fun tripDeletionWarning(riderNames: List<String>): String {
+    val names = riderNames.distinct()
+    val scope = if (names.size > 1) " for ${names.dropLast(1).joinToString(", ")} and ${names.last()}" else ""
+    return "This removes the trip and its payment record$scope. It cannot be undone."
+}
+
+@Composable
+@StyleRes
+private fun pickerThemeRes(): Int = if (ZaikiThemeTokens.colors.isDark) {
+    R.style.ThemeOverlay_TripPawl_Picker_Dark
+} else {
+    R.style.ThemeOverlay_TripPawl_Picker_Light
 }

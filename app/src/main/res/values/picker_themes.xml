@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The app has its own theme switch, so date and time pickers cannot follow the system setting.
+         The zero minimum widths stop the window from being wider than the calendar inside it. -->
+    <style name="ThemeOverlay.TripPawl.Picker.Dark" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#FFB975FF</item>
+        <item name="android:windowMinWidthMajor">0dp</item>
+        <item name="android:windowMinWidthMinor">0dp</item>
+    </style>
+    <style name="ThemeOverlay.TripPawl.Picker.Light" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#FF7F2BDB</item>
+        <item name="android:windowMinWidthMajor">0dp</item>
+        <item name="android:windowMinWidthMinor">0dp</item>
+    </style>
+</resources>

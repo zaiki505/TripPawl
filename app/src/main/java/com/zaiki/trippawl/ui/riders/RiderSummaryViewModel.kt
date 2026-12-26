@@ -2,14 +2,19 @@ package com.zaiki.trippawl.ui.riders
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zaiki.trippawl.domain.model.PaymentStatus
 import com.zaiki.trippawl.domain.model.PricingSettings
+import com.zaiki.trippawl.domain.model.countLabel
 import com.zaiki.trippawl.domain.model.Rider
 import com.zaiki.trippawl.domain.model.RiderDebtSummary
 import com.zaiki.trippawl.domain.model.Trip
 import com.zaiki.trippawl.domain.repository.RiderRepository
 import com.zaiki.trippawl.domain.repository.SettingsRepository
 import com.zaiki.trippawl.domain.repository.TripRepository
+import com.zaiki.trippawl.domain.usecase.ChangePaymentStatusUseCase
 import com.zaiki.trippawl.domain.usecase.FormatShareSummaryUseCase
+import com.zaiki.trippawl.domain.usecase.PaymentChange
+import com.zaiki.trippawl.ui.components.StatusMessage
 import com.zaiki.trippawl.tracking.DriveTrackingManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -37,7 +42,7 @@ data class RiderSummaryUiState(
     val selectedRiderTrips: List<Trip> = emptyList(),
     val formattedShareText: String = "",
     val settings: PricingSettings = PricingSettings(),
-    val statusBannerMessage: String? = null,
+    val statusBannerMessage: StatusMessage? = null,
     val riderEditorSheet: RiderEditorSheetState? = null,
     val riderPendingDelete: Rider? = null
 )
@@ -48,12 +53,13 @@ class RiderSummaryViewModel @Inject constructor(
     private val riderRepository: RiderRepository,
     private val tripRepository: TripRepository,
     settingsRepository: SettingsRepository,
+    private val changePaymentStatusUseCase: ChangePaymentStatusUseCase,
     private val formatShareSummaryUseCase: FormatShareSummaryUseCase,
     private val driveTrackingManager: DriveTrackingManager
 ) : ViewModel() {
 
     private val selectedRiderIdFlow = MutableStateFlow<Long?>(null)
-    private val statusBannerFlow = MutableStateFlow<String?>(null)
+    private val statusBannerFlow = MutableStateFlow<StatusMessage?>(null)
     private val riderEditorSheetFlow = MutableStateFlow<RiderEditorSheetState?>(null)
     private val riderPendingDeleteFlow = MutableStateFlow<Rider?>(null)
 
@@ -113,6 +119,10 @@ class RiderSummaryViewModel @Inject constructor(
         statusBannerFlow.value = null
     }
 
+    fun clearStatusBanner() {
+        statusBannerFlow.value = null
+    }
+
     fun openAddRiderSheet() {
         riderEditorSheetFlow.value = RiderEditorSheetState(existingRider = null)
     }
@@ -139,10 +149,10 @@ class RiderSummaryViewModel @Inject constructor(
                         phone = cleanedPhone
                     )
                 )
-                statusBannerFlow.value = "Updated rider details for $trimmedName."
+                statusBannerFlow.value = StatusMessage("Updated rider details for $trimmedName.")
             } else {
                 riderRepository.getOrCreateRiderByName(trimmedName, cleanedPhone)
-                statusBannerFlow.value = "Added $trimmedName to your carpool roster."
+                statusBannerFlow.value = StatusMessage("Added $trimmedName to your carpool roster.")
             }
             riderEditorSheetFlow.value = null
         }
@@ -167,38 +177,40 @@ class RiderSummaryViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Marks all historical unpaid trips for the given rider as "Paid" with a single action.
-     */
-    fun settleAllBalanceForRider(rider: Rider) {
-        viewModelScope.launch {
-            val settledCount = tripRepository.settleAllUnpaidTripsForRider(rider.id)
-            statusBannerFlow.value = if (settledCount > 0) {
-                "Settled $settledCount unpaid trip(s) for ${rider.name}."
-            } else {
-                "${rider.name} is already fully settled!"
-            }
-        }
+    /** Marks everything the rider still owes as paid or waived in one go. */
+    fun settleBalance(rider: Rider, status: PaymentStatus) =
+        changePaymentStatus { changePaymentStatusUseCase.forRiderBalance(rider, status) }
+
+    fun setTripPaymentStatus(trip: Trip, status: PaymentStatus) = changePaymentStatus {
+        changePaymentStatusUseCase.forShare(trip, status, subject = trip.tripName.trim().ifEmpty { "Trip" })
     }
 
-    fun toggleSingleTripPaid(trip: Trip) {
+    fun undoPaymentChange(change: PaymentChange) {
+        statusBannerFlow.value = null
+        viewModelScope.launch { changePaymentStatusUseCase.undo(change) }
+    }
+
+    /** Does nothing when the fare already had that status. */
+    private fun changePaymentStatus(change: suspend () -> PaymentChange?) {
         viewModelScope.launch {
-            tripRepository.toggleTripPaymentStatus(trip.id, !trip.isPaid)
+            change()?.let { statusBannerFlow.value = StatusMessage(it.message, undo = it) }
         }
     }
 
     fun notifyCopiedToClipboard(riderName: String) {
-        statusBannerFlow.value = "Copied $riderName's summary to clipboard! Ready for WhatsApp."
+        statusBannerFlow.value = StatusMessage("Copied $riderName's summary to clipboard! Ready for WhatsApp.")
     }
 
     fun sendUnpaidAlertForAllRiders() {
         viewModelScope.launch {
             val count = driveTrackingManager.sendUnpaidTripsNotificationAlert()
-            statusBannerFlow.value = if (count > 0) {
-                "Driver reminder notification sent ($count unpaid trip(s) still to collect)."
-            } else {
-                "All payments have been collected!"
-            }
+            statusBannerFlow.value = StatusMessage(
+                if (count > 0) {
+                    "Reminder sent (${countLabel(count, "unpaid trip")} still to collect)."
+                } else {
+                    "All payments have been collected!"
+                }
+            )
         }
     }
 }

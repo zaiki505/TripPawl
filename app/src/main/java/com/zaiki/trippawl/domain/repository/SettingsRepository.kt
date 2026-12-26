@@ -10,6 +10,7 @@ interface SettingsRepository {
     val settingsFlow: Flow<PricingSettings>
     suspend fun updateSettings(settings: PricingSettings)
     suspend fun toggleDarkTheme(isDark: Boolean)
+    suspend fun setGlassFrost(frost: Float)
     suspend fun resetToDefaults()
     suspend fun setLastUnpaidReminderTimestamp(timestamp: Long)
 }

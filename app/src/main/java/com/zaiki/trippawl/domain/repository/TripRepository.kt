@@ -1,6 +1,7 @@
 package com.zaiki.trippawl.domain.repository
 
 import com.zaiki.trippawl.domain.model.DashboardMetrics
+import com.zaiki.trippawl.domain.model.PaymentStatus
 import com.zaiki.trippawl.domain.model.Trip
 import kotlinx.coroutines.flow.Flow
 
@@ -18,12 +19,8 @@ interface TripRepository {
     suspend fun updateTrip(trip: Trip)
     suspend fun deleteTrip(tripId: Long)
     suspend fun deleteTripsByGroupId(tripGroupId: String)
-    suspend fun toggleTripPaymentStatus(tripId: Long, isPaid: Boolean)
-    suspend fun toggleGroupPaymentStatus(tripGroupId: String, isPaid: Boolean)
-    /** Waives (true) or un-waives back to unpaid (false) a single passenger share. */
-    suspend fun setTripWaived(tripId: Long, isWaived: Boolean)
-    /** Waives all unpaid shares in a group (true) or reverts all waived shares to unpaid (false). */
-    suspend fun setGroupWaived(tripGroupId: String, isWaived: Boolean): Int
-    suspend fun settleAllUnpaidTripsForRider(riderId: Long): Int
+    suspend fun setPaymentStatus(tripIds: List<Long>, status: PaymentStatus)
+    /** Puts each share back to the payment status and settled date it has in [previous]. */
+    suspend fun restorePaymentStatus(previous: List<Trip>)
     suspend fun processDueRecurringTrips(nowMillis: Long = System.currentTimeMillis()): Int
 }

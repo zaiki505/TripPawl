@@ -146,6 +146,9 @@ data class GroupedTrip(
     val displayTitle: String
         get() = tripName.trim().ifEmpty { passengerNamesSummary }
 
+    val paymentStatus: PaymentStatus
+        get() = passengerShares.sharedPaymentStatus()
+
     val isAllPaid: Boolean
         get() = passengerShares.isNotEmpty() && passengerShares.all { it.isPaid }
 
@@ -230,10 +233,14 @@ fun List<Trip>.groupByTripSession(): List<GroupedTrip> {
 }
 
 /**
- * Filter states for the Trip History & Ledger screen.
+ * Filter states for the Trip History & Ledger screen. Every trip is under [ALL] and exactly one of
+ * the others, following the status on its card. A trip with paid and waived riders counts as paid.
  */
-enum class TripFilter(val label: String) {
-    ALL("All"),
-    UNPAID_ONLY("Unpaid Only"),
-    PAID_ONLY("Paid Only")
+enum class TripFilter(val label: String, private val status: PaymentStatus?) {
+    ALL("All", null),
+    UNPAID_ONLY("Unpaid Only", PaymentStatus.UNPAID),
+    PAID_ONLY("Paid Only", PaymentStatus.PAID),
+    WAIVED_ONLY("Waived Only", PaymentStatus.WAIVED);
+
+    fun matches(group: GroupedTrip): Boolean = status == null || group.paymentStatus == status
 }

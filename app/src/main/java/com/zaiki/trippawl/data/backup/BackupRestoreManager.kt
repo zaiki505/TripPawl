@@ -495,6 +495,7 @@ class BackupRestoreManager @Inject constructor(
             val currentSettings = settingsRepository.settingsFlow.first()
             val restoredSettings = deserializeSettings(settingsObj, currentSettings)
             settingsRepository.updateSettings(restoredSettings)
+            settingsRepository.setGlassFrost(restoredSettings.glassFrost)
         }
 
         val ridersArray = root.optJSONArray("riders") ?: JSONArray()
@@ -700,6 +701,7 @@ class BackupRestoreManager @Inject constructor(
         put("triggerBluetoothNames", JSONArray(settings.triggerBluetoothNames.toList()))
         put("autoDetectSpeedThresholdKmh", settings.autoDetectSpeedThresholdKmh)
         put("isDarkTheme", settings.isDarkTheme)
+        put("glassFrost", settings.glassFrost.toDouble())
     }
 
     private fun deserializeSettings(obj: JSONObject, fallback: PricingSettings): PricingSettings {
@@ -745,7 +747,8 @@ class BackupRestoreManager @Inject constructor(
                 "autoDetectSpeedThresholdKmh",
                 fallback.autoDetectSpeedThresholdKmh
             ),
-            isDarkTheme = obj.optBoolean("isDarkTheme", fallback.isDarkTheme)
+            isDarkTheme = obj.optBoolean("isDarkTheme", fallback.isDarkTheme),
+            glassFrost = obj.optDouble("glassFrost", fallback.glassFrost.toDouble()).toFloat()
         )
     }
 

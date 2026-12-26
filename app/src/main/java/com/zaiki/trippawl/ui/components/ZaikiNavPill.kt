@@ -2,43 +2,42 @@ package com.zaiki.trippawl.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.keyframes
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -50,19 +49,35 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.zaiki.trippawl.ui.glass.GlassBackdrop
+import com.zaiki.trippawl.ui.glass.GlassMaterials
+import com.zaiki.trippawl.ui.glass.glassSource
+import com.zaiki.trippawl.ui.glass.glassSpring
+import com.zaiki.trippawl.ui.glass.liftedSize
+import com.zaiki.trippawl.ui.glass.liquidGlass
+import com.zaiki.trippawl.ui.glass.plus
+import com.zaiki.trippawl.ui.glass.rememberGlassSource
 import com.zaiki.trippawl.ui.theme.ZaikiThemeTokens
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.launch
 
@@ -86,11 +101,12 @@ data class ZaikiNavItem(
 )
 
 /**
- * Zaiki Design System — Compact Frosted-Glass Floating Navigation Bar
+ * Zaiki Design System — Liquid Glass Floating Navigation Bar
  *
  * - Compact `62.dp` height with `22.dp` horizontal margin.
- * - Real live backdrop blur (`26.dp` Gaussian blur via [backdropGraphicsLayer]).
- * - Edge-to-edge fully filled purple active capsule that seamlessly meets its glowing purple border ring.
+ * - The bar bends and frosts the screen scrolling beneath it ([backdrop]).
+ * - At rest the selected tab sits on the purple capsule. While a finger is down the capsule lifts
+ *   into a clear lens that follows it, and letting go selects the nearest tab.
  */
 @Composable
 fun ZaikiNavPill(
@@ -98,99 +114,20 @@ fun ZaikiNavPill(
     currentRoute: String?,
     onNavigate: (String) -> Unit,
     modifier: Modifier = Modifier,
-    backdropGraphicsLayer: GraphicsLayer? = null,
-    backdropOriginInRoot: Offset = Offset.Zero
+    backdrop: GlassBackdrop? = null
 ) {
     val colors = ZaikiThemeTokens.colors
     val isDark = colors.isDark
     val selectedIndex = items.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
-
-    var pillOffsetInRoot by remember { mutableStateOf(Offset.Zero) }
-
-    // Signature Zaiki navPillSquish bounce when switching tabs
-    val squishX = remember { Animatable(1f) }
-    val squishY = remember { Animatable(1f) }
-
-    LaunchedEffect(selectedIndex) {
-        launch {
-            squishX.animateTo(
-                targetValue = 1f,
-                animationSpec = keyframes {
-                    durationMillis = 440
-                    1.00f at 0 using ZaikiEaseBounce
-                    1.08f at 145 using ZaikiEaseBounce
-                    0.97f at 300 using ZaikiEaseBounce
-                    1.00f at 440
-                }
-            )
-        }
-        launch {
-            squishY.animateTo(
-                targetValue = 1f,
-                animationSpec = keyframes {
-                    durationMillis = 440
-                    1.00f at 0 using ZaikiEaseBounce
-                    0.90f at 145 using ZaikiEaseBounce
-                    1.03f at 300 using ZaikiEaseBounce
-                    1.00f at 440
-                }
-            )
-        }
-    }
+    val tabCount = items.size.coerceAtLeast(1)
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    // Positions below count from the left edge, so mirror the index when tabs are laid out RTL.
+    fun visualIndex(index: Int) = if (isRtl) tabCount - 1 - index else index
 
     val capsuleShape = RoundedCornerShape(percent = 50)
-
-    val shellTint = if (isDark) {
-        Color(0xFF16151E).copy(alpha = 0.74f)
-    } else {
-        Color(0xFFF3F3F8).copy(alpha = 0.84f)
-    }
-
-    val shellBorderBrush = Brush.verticalGradient(
-        colors = if (isDark) {
-            listOf(
-                Color.White.copy(alpha = 0.14f),
-                Color.White.copy(alpha = 0.05f)
-            )
-        } else {
-            listOf(
-                Color.Black.copy(alpha = 0.10f),
-                Color.Black.copy(alpha = 0.05f)
-            )
-        }
-    )
-
-    // Uniform edge-to-edge purple fill brush that completely fills the active capsule up to the outer ring
-    val activePillFillBrush = Brush.verticalGradient(
-        colors = if (isDark) {
-            listOf(
-                Color(0xFF4B247B).copy(alpha = 0.94f),
-                Color(0xFF391B60).copy(alpha = 0.96f)
-            )
-        } else {
-            listOf(
-                Color(0xFFEBD9FF).copy(alpha = 0.96f),
-                Color(0xFFDCC2FF).copy(alpha = 0.98f)
-            )
-        }
-    )
-
-    val activePillBorderBrush = Brush.verticalGradient(
-        colors = if (isDark) {
-            listOf(
-                Color(0xFFA65BFF),
-                Color(0xFF7B3FE4)
-            )
-        } else {
-            listOf(
-                Color(0xFF9348FF),
-                Color(0xFF7B3FE4)
-            )
-        }
-    )
-
-    val activeContentColor = if (isDark) Color(0xFFC27AFF) else Color(0xFF6D28D9)
-    val inactiveContentColor = if (isDark) Color(0xFFA8A8B3) else Color(0xFF646470)
+    val barTint = if (isDark) Color(0xFF16151E) else Color(0xFFF3F3F8)
+    val activeContentColor = if (isDark) Color(0xFFD9B0FF) else Color(0xFF6D28D9)
+    val inactiveContentColor = if (isDark) Color(0xFFC4C4CE) else Color(0xFF51515C)
 
     Box(
         modifier = modifier
@@ -202,130 +139,126 @@ fun ZaikiNavPill(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(62.dp)
-                .onGloballyPositioned { coords ->
-                    pillOffsetInRoot = coords.positionInRoot()
-                }
-                .shadow(
-                    elevation = 20.dp,
-                    shape = capsuleShape,
-                    ambientColor = Color.Black,
-                    spotColor = Color.Black
-                )
-                .clip(capsuleShape)
-                .border(
-                    BorderStroke(1.dp, shellBorderBrush),
-                    capsuleShape
-                )
         ) {
-            // 1. Live Frosted Glass Backdrop Blur Layer
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .blur(
-                        radius = 26.dp,
-                        edgeTreatment = BlurredEdgeTreatment.Unbounded
+            val inset = 4.dp
+            val tabWidth = (maxWidth - inset * 2) / tabCount
+            val tabWidthPx = with(LocalDensity.current) { tabWidth.toPx() }
+            val insetPx = with(LocalDensity.current) { inset.toPx() }
+
+            val scope = rememberCoroutineScope()
+            val haptics = LocalHapticFeedback.current
+            val currentOnNavigate by rememberUpdatedState(onNavigate)
+            val currentItems by rememberUpdatedState(items)
+            val barSource = rememberGlassSource()
+
+            var isHeld by remember { mutableStateOf(false) }
+            val capsulePosition = remember { Animatable(visualIndex(selectedIndex).toFloat()) }
+            val lift by animateFloatAsState(
+                targetValue = if (isHeld) 1f else 0f,
+                animationSpec = glassSpring(if (isHeld) 0.25f else 0.4f, 0.8f),
+                label = "zaikiNavLensLift"
+            )
+
+            LaunchedEffect(selectedIndex, isHeld, isRtl) {
+                if (!isHeld) {
+                    capsulePosition.animateTo(
+                        targetValue = visualIndex(selectedIndex).toFloat(),
+                        animationSpec = glassSpring(0.4f, 0.8f)
                     )
-                    .drawBehind {
-                        if (backdropGraphicsLayer != null) {
-                            val dx = pillOffsetInRoot.x - backdropOriginInRoot.x
-                            val dy = pillOffsetInRoot.y - backdropOriginInRoot.y
-                            translate(left = -dx, top = -dy) {
-                                drawLayer(backdropGraphicsLayer)
-                            }
-                        }
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color(0xFFD89648).copy(alpha = if (isDark) 0.12f else 0.05f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(size.width * 0.48f, size.height * 0.72f),
-                                radius = size.height * 1.15f
-                            ),
-                            center = Offset(size.width * 0.48f, size.height * 0.72f),
-                            radius = size.height * 1.15f
-                        )
-                    }
-            )
+                }
+            }
 
-            // 2. Dark Translucent Glass Tint + Top Specular Sheen
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(shellTint)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = if (isDark) 0.045f else 0.40f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-            )
+            val capsuleOffset: Density.() -> IntOffset = {
+                IntOffset((insetPx + tabWidthPx * capsulePosition.value).roundToInt(), inset.roundToPx())
+            }
 
-            // 3. Inner Padded Track for Active Capsule + 4 Tab Columns
-            val horizontalInset = 4.dp
-            val verticalInset = 4.dp
-            val innerWidth = maxWidth - (horizontalInset * 2)
-            val tabCount = items.size.coerceAtLeast(1)
-            val tabWidth = innerWidth / tabCount
-
-            val animatedIndicatorOffset by animateDpAsState(
-                targetValue = tabWidth * selectedIndex,
-                animationSpec = spring(
-                    dampingRatio = 0.76f,
-                    stiffness = Spring.StiffnessMediumLow
-                ),
-                label = "zaikiNavPillSlide"
-            )
-
+            // The bar and its labels are recorded together so the lens can bend the labels too.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = horizontalInset, vertical = verticalInset)
+                    .glassSource(barSource)
+                    .pointerInput(tabCount, tabWidthPx, isRtl) {
+                        fun follow(x: Float) {
+                            val target = ((x - insetPx) / tabWidthPx - 0.5f)
+                                .coerceIn(0f, (tabCount - 1).toFloat())
+                            scope.launch { capsulePosition.animateTo(target, glassSpring(0.2f, 0.85f)) }
+                        }
+
+                        fun tabAt(x: Float): Int =
+                            ((x - insetPx) / tabWidthPx).toInt().coerceIn(0, tabCount - 1)
+
+                        awaitEachGesture {
+                            val down = awaitFirstDown(
+                                requireUnconsumed = false,
+                                pass = PointerEventPass.Initial
+                            )
+                            var isDragging = false
+                            var hoveredTab = tabAt(down.position.x)
+                            isHeld = true
+                            follow(down.position.x)
+                            try {
+                                while (true) {
+                                    val change = awaitPointerEvent(PointerEventPass.Initial)
+                                        .changes.firstOrNull { it.id == down.id } ?: break
+                                    val x = change.position.x
+                                    if (!change.pressed) {
+                                        // A tap is left to the tab itself, so it stays a real tab.
+                                        if (isDragging) {
+                                            change.consume()
+                                            val index = visualIndex(tabAt(x))
+                                            currentItems.getOrNull(index)?.let { currentOnNavigate(it.route) }
+                                        }
+                                        break
+                                    }
+                                    if (abs(x - down.position.x) > viewConfiguration.touchSlop) {
+                                        isDragging = true
+                                    }
+                                    if (isDragging) {
+                                        change.consume()
+                                        follow(x)
+                                        val tab = tabAt(x)
+                                        if (tab != hoveredTab) {
+                                            hoveredTab = tab
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    }
+                                }
+                            } finally {
+                                isHeld = false
+                            }
+                        }
+                    }
             ) {
-                // Sliding & Squishing Active Purple Capsule:
-                // Drawn with identical CornerRadius for both fill and border so the inner purple fill
-                // 100% fills the entire capsule right up to the outer purple ring.
                 Box(
                     modifier = Modifier
-                        .offset(x = animatedIndicatorOffset)
-                        .width(tabWidth)
-                        .fillMaxHeight()
-                        .graphicsLayer {
-                            scaleX = squishX.value
-                            scaleY = squishY.value
-                        }
-                        .drawBehind {
-                            val strokePx = 1.4.dp.toPx()
-                            val halfStroke = strokePx / 2f
-                            val radius = CornerRadius(size.height / 2f, size.height / 2f)
-
-                            // Full edge-to-edge purple capsule fill
-                            drawRoundRect(
-                                brush = activePillFillBrush,
-                                topLeft = Offset.Zero,
-                                size = size,
-                                cornerRadius = radius
-                            )
-
-                            // Outer glowing purple border ring aligned flush with the fill edge
-                            drawRoundRect(
-                                brush = activePillBorderBrush,
-                                topLeft = Offset(halfStroke, halfStroke),
-                                size = Size(size.width - strokePx, size.height - strokePx),
-                                cornerRadius = CornerRadius(
-                                    (size.height - strokePx) / 2f,
-                                    (size.height - strokePx) / 2f
-                                ),
-                                style = Stroke(width = strokePx)
-                            )
-                        }
+                        .matchParentSize()
+                        .shadow(
+                            elevation = if (isDark) 20.dp else 8.dp,
+                            shape = capsuleShape,
+                            ambientColor = Color.Black,
+                            spotColor = Color.Black
+                        )
+                        .liquidGlass(
+                            backdrop = backdrop,
+                            shape = capsuleShape,
+                            material = GlassMaterials.Bar,
+                            tint = barTint
+                        )
                 )
 
-                // 4 Equal Tab Columns (Icon above mixed-case Label)
+                Box(
+                    modifier = Modifier
+                        .absoluteOffset(capsuleOffset)
+                        .size(width = tabWidth, height = 54.dp)
+                        .graphicsLayer { alpha = 1f - lift.coerceIn(0f, 1f) }
+                        .activeCapsule(isDark)
+                )
+
                 Row(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(inset)
+                        .selectableGroup(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     items.forEachIndexed { index, item ->
@@ -335,45 +268,110 @@ fun ZaikiNavPill(
                             animationSpec = tween(durationMillis = 180),
                             label = "zaikiNavTabTint"
                         )
-
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .zaikiSquishClickable { onNavigate(item.route) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                ZaikiNavVectorIcon(
-                                    iconType = item.iconType,
-                                    color = tint,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Text(
-                                    text = item.label,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 11.sp,
-                                        lineHeight = 12.sp,
-                                        letterSpacing = 0.01.em,
-                                        fontWeight = if (isSelected) {
-                                            FontWeight.SemiBold
-                                        } else {
-                                            FontWeight.Medium
-                                        }
-                                    ),
-                                    color = tint,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                        NavTab(
+                            item = item,
+                            isSelected = isSelected,
+                            tint = tint,
+                            onClick = { onNavigate(item.route) },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
+
+            // A sibling of the recorded bar, never a child: a lens cannot record itself.
+            val isLensVisible by remember { derivedStateOf { lift > 0.01f } }
+            if (isLensVisible) {
+                Box(
+                    modifier = Modifier
+                        .absoluteOffset(capsuleOffset)
+                        .liftedSize(
+                            rest = DpSize(tabWidth, 54.dp),
+                            lifted = DpSize(tabWidth + 16.dp, 70.dp)
+                        ) { lift }
+                        .graphicsLayer { alpha = lift.coerceIn(0f, 1f) }
+                        .liquidGlass(
+                            backdrop = backdrop + barSource,
+                            shape = capsuleShape,
+                            material = GlassMaterials.Lens,
+                            tint = colors.highlight
+                        )
+                )
+            }
         }
+    }
+}
+
+/** Purple capsule under the selected tab, filled right up to its glowing ring. */
+private fun Modifier.activeCapsule(isDark: Boolean): Modifier = drawWithCache {
+    val fill = Brush.verticalGradient(
+        colors = if (isDark) {
+            listOf(Color(0xFF4B247B).copy(alpha = 0.94f), Color(0xFF391B60).copy(alpha = 0.96f))
+        } else {
+            listOf(Color(0xFFEBD9FF).copy(alpha = 0.96f), Color(0xFFDCC2FF).copy(alpha = 0.98f))
+        }
+    )
+    val ring = Brush.verticalGradient(
+        colors = listOf(if (isDark) Color(0xFFA65BFF) else Color(0xFF9348FF), Color(0xFF7B3FE4))
+    )
+    val strokePx = 1.4.dp.toPx()
+    onDrawBehind {
+        drawRoundRect(brush = fill, cornerRadius = CornerRadius(size.height / 2f))
+        drawRoundRect(
+            brush = ring,
+            topLeft = Offset(strokePx / 2f, strokePx / 2f),
+            size = Size(size.width - strokePx, size.height - strokePx),
+            cornerRadius = CornerRadius((size.height - strokePx) / 2f),
+            style = Stroke(width = strokePx)
+        )
+    }
+}
+
+@Composable
+private fun NavTab(
+    item: ZaikiNavItem,
+    isSelected: Boolean,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scope = rememberCoroutineScope()
+    val squish = rememberZaikiSquishController()
+
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .selectable(
+                selected = isSelected,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Tab
+            ) {
+                scope.launch { squish.triggerSquish() }
+                onClick()
+            }
+            .zaikiSquishLayer(squish),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        ZaikiNavVectorIcon(
+            iconType = item.iconType,
+            color = tint,
+            modifier = Modifier.size(19.dp)
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = item.label,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontSize = 11.sp,
+                lineHeight = 12.sp,
+                letterSpacing = 0.01.em,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

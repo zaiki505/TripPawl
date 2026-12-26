@@ -1,9 +1,14 @@
 package com.zaiki.trippawl.ui.theme
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Shapes
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
@@ -39,11 +44,13 @@ object ZaikiDimens {
     /** Extra space on the Dashboard for the floating "Log Trip" button above the NavPill. */
     val FabClearance = 76.dp
 
-    fun screenPadding(bottom: androidx.compose.ui.unit.Dp = NavPillClearance) = PaddingValues(
+    /** Lists draw under the gesture bar, so its height is added here instead of clipping them. */
+    @Composable
+    fun screenPadding(bottom: Dp = NavPillClearance): PaddingValues = PaddingValues(
         start = ScreenHorizontal,
         end = ScreenHorizontal,
         top = ScreenTop,
-        bottom = bottom
+        bottom = bottom + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     )
 }
 

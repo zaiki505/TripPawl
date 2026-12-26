@@ -3,7 +3,7 @@ package com.zaiki.trippawl.ui.history
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,54 +15,75 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zaiki.trippawl.domain.model.GroupedTrip
+import com.zaiki.trippawl.domain.model.countLabel
+import com.zaiki.trippawl.domain.model.PaymentStatus
 import com.zaiki.trippawl.domain.model.Trip
 import com.zaiki.trippawl.domain.model.TripFilter
+import com.zaiki.trippawl.domain.model.paymentStatus
 import com.zaiki.trippawl.ui.components.ZaikiBackToTopButton
 import com.zaiki.trippawl.ui.components.ZaikiBentoCard
 import com.zaiki.trippawl.ui.components.ZaikiCircularAddFab
+import com.zaiki.trippawl.ui.components.ZaikiConfirmDialog
 import com.zaiki.trippawl.ui.components.ZaikiFilterChip
 import com.zaiki.trippawl.ui.components.ZaikiFormField
-import com.zaiki.trippawl.ui.components.ZaikiFormStatusBanner
 import com.zaiki.trippawl.ui.components.ZaikiHairlineDivider
 import com.zaiki.trippawl.ui.components.ZaikiPaymentStatusChip
 import com.zaiki.trippawl.ui.components.ZaikiPrimaryButton
 import com.zaiki.trippawl.ui.components.ZaikiSecondaryButton
 import com.zaiki.trippawl.ui.components.ZaikiSectionHeader
+import com.zaiki.trippawl.ui.components.ZaikiStatusToast
 import com.zaiki.trippawl.ui.components.ZaikiTagCategory
 import com.zaiki.trippawl.ui.components.ZaikiTagPill
-import com.zaiki.trippawl.ui.components.zaikiSquishClickable
 import com.zaiki.trippawl.ui.dashboard.DashboardTimeFilterPill
+import com.zaiki.trippawl.ui.dashboard.GroupedTripTags
+import com.zaiki.trippawl.ui.dashboard.RiderPaymentChips
 import com.zaiki.trippawl.ui.dashboard.formatDecimal
 import com.zaiki.trippawl.ui.dashboard.formatMoney
+import com.zaiki.trippawl.ui.glass.LocalAuroraBackdrop
+import com.zaiki.trippawl.ui.glass.ZaikiGlassAlertDialog
+import com.zaiki.trippawl.ui.glass.glassSource
+import com.zaiki.trippawl.ui.glass.plus
+import com.zaiki.trippawl.ui.glass.rememberGlassSource
+import com.zaiki.trippawl.ui.logtrip.tripDeletionWarning
 import com.zaiki.trippawl.ui.theme.ZaikiDimens
 import com.zaiki.trippawl.ui.theme.ZaikiRadii
 import com.zaiki.trippawl.ui.theme.ZaikiThemeTokens
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /**
  * Trip History & Ledger Screen
@@ -90,10 +111,16 @@ fun TripHistoryScreen(
         }
     }
 
+    // The floating buttons sit above the list, so they bend it along with the aurora.
+    val listSource = rememberGlassSource()
+    val floatingBackdrop = LocalAuroraBackdrop.current + listSource
+
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .glassSource(listSource),
             contentPadding = ZaikiDimens.screenPadding(
                 bottom = ZaikiDimens.NavPillClearance + ZaikiDimens.FabClearance
             ),
@@ -102,8 +129,8 @@ fun TripHistoryScreen(
             // 1. Header
             item {
                 ZaikiSectionHeader(
-                    kicker = "TRIP HISTORY & LEDGER",
-                    title = "All Logged Trips",
+                    kicker = "TRIP HISTORY",
+                    title = "All Trips",
                     trailingContent = {
                         ZaikiPrimaryButton(
                             text = "+ Log Trip",
@@ -123,58 +150,58 @@ fun TripHistoryScreen(
                 )
             }
 
-            // 2. Search Bar & Filter Chips ("All", "Unpaid Only", "Paid Only", "Alert Unpaid")
+            // 2. Search Bar & Filter Chips (one per TripFilter, plus "Remind me")
             item {
                 ZaikiBentoCard(contentPadding = PaddingValues(ZaikiDimens.CardPaddingCompact)) {
                     ZaikiFormField(
                         label = "",
                         value = uiState.searchQuery,
                         onValueChange = viewModel::onSearchQueryChange,
-                        placeholder = "Search by trip name or pax...",
-                        suffix = if (uiState.searchQuery.isNotEmpty()) "ACTIVE" else null
+                        placeholder = "Search trips or riders",
+                        trailingContent = if (uiState.searchQuery.isEmpty()) {
+                            null
+                        } else {
+                            {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Clear search",
+                                    tint = colors.textMuted,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { viewModel.onSearchQueryChange("") }
+                                        .padding(4.dp)
+                                        .size(18.dp)
+                                )
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search)
                     )
                     Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        ZaikiFilterChip(
-                            label = TripFilter.ALL.label,
-                            selected = uiState.activeFilter == TripFilter.ALL,
-                            badgeCount = uiState.allTripsCount,
-                            onClick = { viewModel.onFilterChange(TripFilter.ALL) }
-                        )
-                        ZaikiFilterChip(
-                            label = TripFilter.UNPAID_ONLY.label,
-                            selected = uiState.activeFilter == TripFilter.UNPAID_ONLY,
-                            badgeCount = uiState.unpaidTripsCount,
-                            onClick = { viewModel.onFilterChange(TripFilter.UNPAID_ONLY) }
-                        )
-                        ZaikiFilterChip(
-                            label = TripFilter.PAID_ONLY.label,
-                            selected = uiState.activeFilter == TripFilter.PAID_ONLY,
-                            badgeCount = uiState.paidTripsCount,
-                            onClick = { viewModel.onFilterChange(TripFilter.PAID_ONLY) }
-                        )
-                        if (uiState.unpaidTripsCount > 0) {
+                        TripFilter.entries.forEach { filter ->
                             ZaikiFilterChip(
-                                label = "Remind to Collect",
+                                label = filter.label,
+                                selected = uiState.activeFilter == filter,
+                                badgeCount = uiState.filterCounts[filter] ?: 0,
+                                onClick = { viewModel.onFilterChange(filter) }
+                            )
+                        }
+                        if ((uiState.filterCounts[TripFilter.UNPAID_ONLY] ?: 0) > 0) {
+                            ZaikiFilterChip(
+                                label = "Remind me",
                                 selected = false,
                                 onClick = viewModel::sendUnpaidAlertForAll
                             )
                         }
                     }
-                    ZaikiFormStatusBanner(
-                        message = uiState.statusBannerMessage,
-                        isError = false
-                    )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Grouped by ${uiState.timeFilter.label} · Tap badge to toggle Paid/Unpaid · Tap card to Edit",
+                        text = "Tap a trip to manage it. Tap a status to mark it paid or waived.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = colors.textFaint
+                        color = colors.textMuted
                     )
                 }
             }
@@ -182,22 +209,36 @@ fun TripHistoryScreen(
             // 3. Filtered & Time-Grouped Trips List (Week / Month / All Time sections)
             if (uiState.groupedSections.isEmpty()) {
                 item {
+                    val hasNoTripsAtAll = (uiState.filterCounts[TripFilter.ALL] ?: 0) == 0 && uiState.searchQuery.isBlank()
                     ZaikiBentoCard {
                         Text(
-                            text = "No matching trips found",
+                            text = if (hasNoTripsAtAll) "No trips yet" else "No matching trips",
                             style = MaterialTheme.typography.titleMedium,
                             color = colors.textPrimary
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = if (uiState.searchQuery.isNotBlank()) {
-                                "No trips matched '${uiState.searchQuery}'."
-                            } else {
-                                "No trips recorded under the '${uiState.activeFilter.label}' filter yet."
+                            text = when {
+                                hasNoTripsAtAll -> "Log your first trip and it will show up here."
+                                uiState.searchQuery.isNotBlank() -> "Nothing matches \"${uiState.searchQuery.trim()}\"."
+                                else -> "There are no trips under \"${uiState.activeFilter.label}\"."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textMuted
                         )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        if (hasNoTripsAtAll) {
+                            ZaikiPrimaryButton(text = "+ Log Trip", onClick = onLogNewTripClick)
+                        } else {
+                            ZaikiSecondaryButton(
+                                text = "Show all trips",
+                                isAccentTinted = true,
+                                onClick = {
+                                    viewModel.onSearchQueryChange("")
+                                    viewModel.onFilterChange(TripFilter.ALL)
+                                }
+                            )
+                        }
                     }
                 }
             } else {
@@ -212,7 +253,7 @@ fun TripHistoryScreen(
                             Text(
                                 text = section.title,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = colors.highlight,
+                                color = colors.highlightText,
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
@@ -234,7 +275,7 @@ fun TripHistoryScreen(
                                 )
                                 SectionStatusTotalTag(
                                     label = "Waived ${formatMoney(currency, section.waivedTotal)}",
-                                    tint = colors.highlight
+                                    tint = colors.highlightText
                                 )
                             }
                         }
@@ -247,8 +288,8 @@ fun TripHistoryScreen(
                         GroupedTripLedgerDetailCard(
                             group = group,
                             currencySymbol = currency,
-                            onToggleGroupPaid = { viewModel.toggleGroupPaymentStatus(group) },
-                            onToggleSinglePassengerPaid = viewModel::toggleSinglePassengerPaid,
+                            onStatusSelected = { viewModel.setGroupPaymentStatus(group, it) },
+                            onRiderStatusSelected = viewModel::setSharePaymentStatus,
                             onOpenActions = { viewModel.openGroupActionsDialog(group) }
                         )
                     }
@@ -266,7 +307,9 @@ fun TripHistoryScreen(
             },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 27.dp, bottom = 148.dp)
+                .navigationBarsPadding()
+                .padding(end = 27.dp, bottom = 148.dp),
+            backdrop = floatingBackdrop
         )
 
         // Circular '+' FAB above the floating navigation bar
@@ -274,24 +317,46 @@ fun TripHistoryScreen(
             onClick = onLogNewTripClick,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 22.dp, bottom = 82.dp)
+                .navigationBarsPadding()
+                .padding(end = 22.dp, bottom = 82.dp),
+            backdrop = floatingBackdrop
+        )
+
+        ZaikiStatusToast(
+            message = uiState.statusBannerMessage,
+            onTimeout = viewModel::clearStatusBanner,
+            onUndo = viewModel::undoPaymentChange,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .navigationBarsPadding()
+                .padding(start = ZaikiDimens.ScreenHorizontal, end = 88.dp, bottom = 84.dp)
         )
     }
 
     // Tap / Long-press Edit or Delete Modal Dialog
     val selectedGroup = uiState.selectedGroupForAction
-    if (selectedGroup != null) {
-        AlertDialog(
+    var groupToDelete by remember { mutableStateOf<GroupedTrip?>(null) }
+    groupToDelete?.let { group ->
+        ZaikiConfirmDialog(
+            title = "Delete this trip?",
+            message = tripDeletionWarning(group.passengerNames),
+            confirmLabel = "Delete trip",
+            onConfirm = {
+                groupToDelete = null
+                viewModel.deleteGroup(group)
+            },
+            onDismiss = { groupToDelete = null }
+        )
+    }
+    if (selectedGroup != null && groupToDelete == null) {
+        ZaikiGlassAlertDialog(
             onDismissRequest = viewModel::dismissGroupActionsDialog,
-            containerColor = colors.glassFillStrong,
-            titleContentColor = colors.textPrimary,
-            textContentColor = colors.textBody,
             title = {
                 Column {
                     Text(
                         text = "MANAGE TRIP",
                         style = MaterialTheme.typography.labelMedium,
-                        color = colors.highlight
+                        color = colors.highlightText
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
@@ -302,21 +367,24 @@ fun TripHistoryScreen(
                 }
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
-                        text = "Pax: ${selectedGroup.passengerNamesSummary}\n" +
+                        text = (if (selectedGroup.tripName.isNotBlank()) "Riders: ${selectedGroup.passengerNamesSummary}\n" else "") +
                             "Total: ${formatMoney(currency, selectedGroup.totalPassengersFare)} " +
                             "(${formatMoney(currency, selectedGroup.sharePerPerson)} / pax)" +
                             (if (selectedGroup.vehicleName.isNotBlank()) "\nCar: ${selectedGroup.vehicleName}" else "") +
                             (if (selectedGroup.tripNotes.isNotBlank()) "\nNotes: ${selectedGroup.tripNotes}" else "") +
-                            (if (selectedGroup.waivedCount > 0) "\nWaived: ${selectedGroup.waivedCount} share(s) (${formatMoney(currency, selectedGroup.waivedTotalFare)})" else "") +
-                            (selectedGroup.recurrenceSummaryLabel?.let { "\nRecurrence: $it" } ?: ""),
+                            (if (selectedGroup.waivedCount > 0) "\nWaived: ${countLabel(selectedGroup.waivedCount, "share")} (${formatMoney(currency, selectedGroup.waivedTotalFare)})" else "") +
+                            (selectedGroup.recurrenceSummaryLabel?.let { "\nRepeats: $it" } ?: ""),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.textBody
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     ZaikiPrimaryButton(
-                        text = "Edit Trip Details (Date, Fuel, Riders)",
+                        text = "Edit trip",
                         onClick = {
                             val id = selectedGroup.primaryTripId
                             viewModel.dismissGroupActionsDialog()
@@ -326,34 +394,42 @@ fun TripHistoryScreen(
                     )
                     if (!selectedGroup.isAllPaid) {
                         ZaikiSecondaryButton(
-                            text = "Remind Me to Collect Payment",
+                            text = "Remind me to collect",
                             onClick = { viewModel.sendUnpaidAlertForGroup(selectedGroup) },
                             isAccentTinted = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    ZaikiSecondaryButton(
-                        text = if (selectedGroup.isAllPaid) "Mark All Unpaid" else "Mark All Paid",
-                        onClick = {
-                            viewModel.toggleGroupPaymentStatus(selectedGroup)
-                            viewModel.dismissGroupActionsDialog()
-                        },
-                        isAccentTinted = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    ZaikiSecondaryButton(
-                        text = if (selectedGroup.isAllWaived) "Revert Waived Fares to Unpaid" else "Waive All Fares (Free Ride)",
-                        onClick = {
-                            viewModel.toggleGroupWaived(selectedGroup)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    val setTripStatus = { status: PaymentStatus ->
+                        viewModel.setGroupPaymentStatus(selectedGroup, status)
+                        viewModel.dismissGroupActionsDialog()
+                    }
+                    if (selectedGroup.paymentStatus == PaymentStatus.UNPAID) {
+                        val isPartlySettled = selectedGroup.paidCount > 0
+                        ZaikiSecondaryButton(
+                            text = if (isPartlySettled) "Mark the rest paid" else "Mark as paid",
+                            onClick = { setTripStatus(PaymentStatus.PAID) },
+                            isAccentTinted = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        ZaikiSecondaryButton(
+                            text = if (isPartlySettled) "Waive the rest" else "Waive (free ride)",
+                            onClick = { setTripStatus(PaymentStatus.WAIVED) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        ZaikiSecondaryButton(
+                            text = "Mark as unpaid",
+                            onClick = { setTripStatus(PaymentStatus.UNPAID) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     if (selectedGroup.passengerShares.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "PASSENGER WAIVER & PAYMENT STATUS",
+                            text = "EACH PASSENGER",
                             style = MaterialTheme.typography.labelSmall,
-                            color = colors.highlight
+                            color = colors.highlightText
                         )
                         selectedGroup.passengerShares.forEach { share ->
                             Row(
@@ -378,24 +454,17 @@ fun TripHistoryScreen(
                                         color = colors.textMuted
                                     )
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    ZaikiTagPill(
-                                        text = if (share.isWaived) "WAIVED" else "Waive",
-                                        category = if (share.isWaived) ZaikiTagCategory.PERSONAL else ZaikiTagCategory.SYSTEM,
-                                        onClick = { viewModel.toggleSinglePassengerWaived(share) }
-                                    )
-                                    ZaikiTagPill(
-                                        text = if (share.isPaid) "PAID" else "Unpaid",
-                                        category = if (share.isPaid) ZaikiTagCategory.WEB else ZaikiTagCategory.SYSTEM,
-                                        onClick = { viewModel.toggleSinglePassengerPaid(share) }
-                                    )
-                                }
+                                ZaikiPaymentStatusChip(
+                                    status = share.paymentStatus,
+                                    onStatusSelected = { viewModel.setSharePaymentStatus(share, it) }
+                                )
                             }
                         }
                     }
                     ZaikiSecondaryButton(
-                        text = "Delete Trip",
-                        onClick = { viewModel.deleteGroup(selectedGroup) },
+                        text = "Delete trip",
+                        isDestructive = true,
+                        onClick = { groupToDelete = selectedGroup },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -438,8 +507,8 @@ private fun SectionStatusTotalTag(
 internal fun GroupedTripLedgerDetailCard(
     group: GroupedTrip,
     currencySymbol: String,
-    onToggleGroupPaid: () -> Unit,
-    onToggleSinglePassengerPaid: (Trip) -> Unit,
+    onStatusSelected: (PaymentStatus) -> Unit,
+    onRiderStatusSelected: (Trip, PaymentStatus) -> Unit,
     onOpenActions: (() -> Unit)? = null
 ) {
     val colors = ZaikiThemeTokens.colors
@@ -465,60 +534,33 @@ internal fun GroupedTripLedgerDetailCard(
                 verticalAlignment = Alignment.Top
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = group.displayTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        ZaikiTagPill(
-                            text = "${group.passengerCount} Pax",
-                            category = ZaikiTagCategory.PERSONAL
-                        )
-                        ZaikiTagPill(
-                            text = if (group.isAutoTracked) "GPS" else if (group.isShortTrip) "Short" else "Long",
-                            category = if (group.isAutoTracked) {
-                                ZaikiTagCategory.PERSONAL
-                            } else if (group.isShortTrip) {
-                                ZaikiTagCategory.WEB
-                            } else {
-                                ZaikiTagCategory.SYSTEM
-                            }
-                        )
-                        group.recurrenceSummaryLabel?.let { recLabel ->
-                            ZaikiTagPill(
-                                text = recLabel,
-                                category = ZaikiTagCategory.WEB
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    val paxSubtitle = buildString {
-                        if (group.tripName.isNotBlank()) {
-                            append(group.passengerNamesSummary)
-                        } else {
-                            append("Pax: ${group.passengerNamesSummary}")
-                        }
-                        if (group.vehicleName.isNotBlank()) {
-                            append(" · ${group.vehicleName}")
-                        }
-                    }
                     Text(
-                        text = paxSubtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textBody,
-                        fontWeight = FontWeight.Medium,
+                        text = group.displayTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
+                    GroupedTripTags(group)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    // Without a trip name the title already lists the riders.
+                    val paxSubtitle = listOfNotNull(
+                        group.passengerNamesSummary.takeIf { group.tripName.isNotBlank() },
+                        group.vehicleName.takeIf { it.isNotBlank() }
+                    ).joinToString(" · ")
+                    if (paxSubtitle.isNotEmpty()) {
+                        Text(
+                            text = paxSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textBody,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                    }
                     Text(
                         text = dateFormat.format(Date(group.tripDate)) +
                             if (group.customFuelMileageKmPerL != null) {
@@ -534,7 +576,7 @@ internal fun GroupedTripLedgerDetailCard(
                         Text(
                             text = "Note: ${group.tripNotes}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = colors.highlight,
+                            color = colors.highlightText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -544,47 +586,19 @@ internal fun GroupedTripLedgerDetailCard(
                 Spacer(modifier = Modifier.padding(start = 8.dp))
 
                 ZaikiPaymentStatusChip(
-                    isPaid = group.isAllPaid,
-                    isWaived = group.isAllWaived,
-                    onClick = onToggleGroupPaid
+                    status = group.paymentStatus,
+                    onStatusSelected = onStatusSelected
                 )
             }
 
             // Passenger Payment Pills rendered consistently for both 1-pax and multi-pax trips
             if (group.passengerShares.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(10.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    group.passengerShares.forEach { share ->
-                        val chipColor = when {
-                            share.isWaived -> colors.highlight
-                            share.isPaid -> colors.available
-                            else -> colors.unavailable
-                        }
-                        val symbol = when {
-                            share.isWaived -> "WAIVED"
-                            share.isPaid -> "✓"
-                            else -> "●"
-                        }
-                        Box(
-                            modifier = Modifier
-                                .zaikiSquishClickable { onToggleSinglePassengerPaid(share) }
-                                .clip(ZaikiRadii.Pill)
-                                .background(chipColor.copy(alpha = 0.14f))
-                                .border(BorderStroke(1.dp, chipColor.copy(alpha = 0.45f)), ZaikiRadii.Pill)
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = "$symbol ${share.riderName} (${formatMoney(currencySymbol, share.calculatedFare)})",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = chipColor,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
+                RiderPaymentChips(
+                    shares = group.passengerShares,
+                    currencySymbol = currencySymbol,
+                    onStatusSelected = onRiderStatusSelected
+                )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -612,51 +626,12 @@ internal fun GroupedTripLedgerDetailCard(
                     modifier = Modifier.weight(1f)
                 )
                 LedgerMetricColumn(
-                    label = "TOTAL RM",
+                    label = "TOTAL",
                     value = formatMoney(currencySymbol, group.totalPassengersFare),
                     modifier = Modifier.weight(1f),
-                    alignEnd = true
+                    alignEnd = true,
+                    valueColor = if (group.isAllPaid) colors.available else colors.highlightText
                 )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Bottom Row: Fuel Cost Note & Highlighted Group Total
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(ZaikiRadii.Button)
-                    .background(colors.surfaceChip)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${group.passengerCount} pax · ${formatMoney(currencySymbol, group.sharePerPerson)} each",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.padding(start = 8.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Text(
-                        text = "TOTAL:",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textMuted
-                    )
-                    Text(
-                        text = formatMoney(currencySymbol, group.totalPassengersFare),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (group.isAllPaid) colors.available else colors.highlight,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1
-                    )
-                }
             }
         }
     }
@@ -666,7 +641,7 @@ internal fun GroupedTripLedgerDetailCard(
 internal fun TripLedgerDetailCard(
     trip: Trip,
     currencySymbol: String,
-    onTogglePaid: () -> Unit,
+    onStatusSelected: (PaymentStatus) -> Unit,
     onLongPress: (() -> Unit)? = null
 ) {
     val colors = ZaikiThemeTokens.colors
@@ -690,19 +665,16 @@ internal fun TripLedgerDetailCard(
                 verticalAlignment = Alignment.Top
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = cardTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
+                    Text(
+                        text = cardTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         ZaikiTagPill(
                             text = "${trip.passengerCount.coerceAtLeast(1)} Pax",
                             category = ZaikiTagCategory.PERSONAL
@@ -721,7 +693,8 @@ internal fun TripLedgerDetailCard(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = buildString {
-                            append("${trip.riderName} · ${dateFormat.format(Date(trip.tripDate))}")
+                            if (trip.tripName.isNotBlank()) append("${trip.riderName} · ")
+                            append(dateFormat.format(Date(trip.tripDate)))
                             if (trip.vehicleName.isNotBlank()) {
                                 append(" · ${trip.vehicleName}")
                             }
@@ -734,7 +707,7 @@ internal fun TripLedgerDetailCard(
                         Text(
                             text = "Note: ${trip.tripNotes}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = colors.highlight,
+                            color = colors.highlightText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -744,9 +717,8 @@ internal fun TripLedgerDetailCard(
                 Spacer(modifier = Modifier.padding(start = 8.dp))
 
                 ZaikiPaymentStatusChip(
-                    isPaid = trip.isPaid,
-                    isWaived = trip.isWaived,
-                    onClick = onTogglePaid
+                    status = trip.paymentStatus,
+                    onStatusSelected = onStatusSelected
                 )
             }
 
@@ -789,7 +761,8 @@ private fun LedgerMetricColumn(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
-    alignEnd: Boolean = false
+    alignEnd: Boolean = false,
+    valueColor: Color = ZaikiThemeTokens.colors.textPrimary
 ) {
     val colors = ZaikiThemeTokens.colors
     Column(
@@ -806,8 +779,8 @@ private fun LedgerMetricColumn(
         Text(
             text = value,
             style = MaterialTheme.typography.bodySmall,
-            color = colors.textPrimary,
-            fontWeight = FontWeight.SemiBold,
+            color = valueColor,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

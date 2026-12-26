@@ -91,6 +91,8 @@ data class PricingSettings(
     val triggerBluetoothNames: Set<String> = emptySet(),
     val autoDetectSpeedThresholdKmh: Double = DEFAULT_SPEED_THRESHOLD_KMH,
     val isDarkTheme: Boolean = true,
+    /** Liquid glass look, from 0 (clear) to 1 (fully frosted). */
+    val glassFrost: Float = DEFAULT_GLASS_FROST,
     val unpaidReminderEnabled: Boolean = true,
     val unpaidReminderInterval: UnpaidReminderInterval = UnpaidReminderInterval.DAYS_7,
     val lastUnpaidReminderTimestamp: Long = 0L
@@ -170,5 +172,6 @@ data class PricingSettings(
         const val DEFAULT_VEHICLE_MILEAGE_KM_PER_L = 12.0
         const val DEFAULT_MAINTENANCE_MARKUP = 0.10
         const val DEFAULT_SPEED_THRESHOLD_KMH = 15.0
+        const val DEFAULT_GLASS_FROST = 0.6f
     }
 }

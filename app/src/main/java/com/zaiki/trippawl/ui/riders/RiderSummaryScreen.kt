@@ -8,6 +8,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,10 +28,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -43,25 +44,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.zaiki.trippawl.domain.model.PaymentStatus
 import com.zaiki.trippawl.domain.model.RiderDebtSummary
+import com.zaiki.trippawl.domain.model.countLabel
 import com.zaiki.trippawl.ui.components.ZaikiBackToTopButton
 import com.zaiki.trippawl.ui.components.ZaikiBentoCard
 import com.zaiki.trippawl.ui.components.ZaikiCircularAddFab
+import com.zaiki.trippawl.ui.components.ZaikiConfirmDialog
 import com.zaiki.trippawl.ui.components.ZaikiDetailPanel
 import com.zaiki.trippawl.ui.components.ZaikiFormField
-import com.zaiki.trippawl.ui.components.ZaikiFormStatusBanner
 import com.zaiki.trippawl.ui.components.ZaikiHairlineDivider
 import com.zaiki.trippawl.ui.components.ZaikiPrimaryButton
 import com.zaiki.trippawl.ui.components.ZaikiSecondaryButton
 import com.zaiki.trippawl.ui.components.ZaikiSectionHeader
+import com.zaiki.trippawl.ui.components.ZaikiStatusToast
 import com.zaiki.trippawl.ui.components.ZaikiTagCategory
 import com.zaiki.trippawl.ui.components.ZaikiTagPill
 import com.zaiki.trippawl.ui.components.zaikiSquishClickable
 import com.zaiki.trippawl.ui.dashboard.formatMoney
+import com.zaiki.trippawl.ui.glass.LocalAuroraBackdrop
+import com.zaiki.trippawl.ui.glass.ZaikiGlassAlertDialog
+import com.zaiki.trippawl.ui.glass.ZaikiGlassSheet
+import com.zaiki.trippawl.ui.glass.glassSource
+import com.zaiki.trippawl.ui.glass.plus
+import com.zaiki.trippawl.ui.glass.rememberGlassSource
 import com.zaiki.trippawl.ui.history.TripLedgerDetailCard
 import com.zaiki.trippawl.ui.theme.ZaikiDimens
 import com.zaiki.trippawl.ui.theme.ZaikiRadii
@@ -100,10 +111,16 @@ fun RiderSummaryScreen(
         }
     }
 
+    // The floating buttons sit above the list, so they bend it along with the aurora.
+    val listSource = rememberGlassSource()
+    val floatingBackdrop = LocalAuroraBackdrop.current + listSource
+
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .glassSource(listSource),
             contentPadding = ZaikiDimens.screenPadding(
                 bottom = ZaikiDimens.NavPillClearance + ZaikiDimens.FabClearance
             ),
@@ -111,8 +128,8 @@ fun RiderSummaryScreen(
         ) {
             item {
                 ZaikiSectionHeader(
-                    kicker = "CARPOOL ROSTER & BALANCES",
-                    title = "Rider Debt Summary",
+                    kicker = "RIDERS AND BALANCES",
+                    title = "Riders",
                     trailingContent = {
                         ZaikiPrimaryButton(
                             text = "+ Add Rider",
@@ -135,12 +152,12 @@ fun RiderSummaryScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "OUTSTANDING RIDER BALANCES",
+                            text = "STILL TO COLLECT",
                             style = MaterialTheme.typography.labelMedium,
-                            color = colors.highlight
+                            color = colors.highlightText
                         )
                         ZaikiTagPill(
-                            text = "$ridersWithDebt / ${uiState.riderSummaries.size} OWING",
+                            text = "$ridersWithDebt OF ${uiState.riderSummaries.size} OWE",
                             category = if (ridersWithDebt > 0) ZaikiTagCategory.CREATIVE else ZaikiTagCategory.PERSONAL
                         )
                     }
@@ -153,7 +170,7 @@ fun RiderSummaryScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Tap any rider card to view their ledger, settle balances, or share summary.",
+                        text = "Tap a rider to see their trips, settle up or share a summary.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textMuted
                     )
@@ -161,18 +178,11 @@ fun RiderSummaryScreen(
                     if (ridersWithDebt > 0) {
                         Spacer(modifier = Modifier.height(10.dp))
                         ZaikiSecondaryButton(
-                            text = "Driver Reminder: Payment Still to Collect",
+                            text = "Remind me to collect",
                             isAccentTinted = true,
                             onClick = viewModel::sendUnpaidAlertForAllRiders,
                             modifier = Modifier.fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
-                        )
-                    }
-
-                    if (uiState.selectedRiderSummary == null) {
-                        ZaikiFormStatusBanner(
-                            message = uiState.statusBannerMessage,
-                            isError = false
                         )
                     }
                 }
@@ -232,7 +242,9 @@ fun RiderSummaryScreen(
             },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 27.dp, bottom = 148.dp)
+                .navigationBarsPadding()
+                .padding(end = 27.dp, bottom = 148.dp),
+            backdrop = floatingBackdrop
         )
 
         // Floating '+' button to log a new trip right from the Riders screen
@@ -240,180 +252,211 @@ fun RiderSummaryScreen(
             onClick = onLogNewTripClick,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 22.dp, bottom = 82.dp)
+                .navigationBarsPadding()
+                .padding(end = 22.dp, bottom = 82.dp),
+            backdrop = floatingBackdrop
         )
+
+        if (uiState.selectedRiderSummary == null) {
+            ZaikiStatusToast(
+                message = uiState.statusBannerMessage,
+                onTimeout = viewModel::clearStatusBanner,
+                onUndo = viewModel::undoPaymentChange,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .padding(start = ZaikiDimens.ScreenHorizontal, end = 88.dp, bottom = 84.dp)
+            )
+        }
     }
 
     // 1. Rider Detail Ledger Bottom Sheet
     val selectedSummary = uiState.selectedRiderSummary
     if (selectedSummary != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
+        var showSettleDialog by remember { mutableStateOf(false) }
+        if (showSettleDialog) {
+            SettleBalanceDialog(
+                summary = selectedSummary,
+                currencySymbol = currency,
+                onSettle = { status ->
+                    showSettleDialog = false
+                    viewModel.settleBalance(selectedSummary.rider, status)
+                },
+                onDismiss = { showSettleDialog = false }
+            )
+        }
+        ZaikiGlassSheet(
             onDismissRequest = viewModel::closeRiderDetail,
-            sheetState = sheetState,
-            containerColor = colors.sheetBg,
-            contentColor = colors.textPrimary,
-            scrimColor = colors.scrim
+            sheetState = sheetState
         ) {
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(
-                    start = ZaikiDimens.ScreenHorizontal,
-                    end = ZaikiDimens.ScreenHorizontal,
-                    top = 8.dp,
-                    bottom = 48.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                // Rider Header, Unpaid Balance, Edit/Delete Rider & Settle/Share Actions
-                item {
-                    ZaikiBentoCard(isMainAccent = true) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "RIDER LEDGER",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.highlight
+            Box {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(
+                        start = ZaikiDimens.ScreenHorizontal,
+                        end = ZaikiDimens.ScreenHorizontal,
+                        top = 8.dp,
+                        bottom = 48.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // Rider Header, Unpaid Balance, Edit/Delete Rider & Settle/Share Actions
+                    item {
+                        ZaikiBentoCard(isMainAccent = true) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "RIDER LEDGER",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colors.highlightText
+                                    )
+                                    Text(
+                                        text = selectedSummary.rider.name,
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        color = colors.textPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = selectedSummary.rider.phone?.takeIf { it.isNotBlank() }
+                                            ?: "No phone number set",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textMuted
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "UNPAID BALANCE",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.textMuted
+                                    )
+                                    Text(
+                                        text = formatMoney(currency, selectedSummary.unpaidBalance),
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        color = if (selectedSummary.unpaidBalance > 0.0) {
+                                            colors.unavailable
+                                        } else {
+                                            colors.available
+                                        },
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = "${selectedSummary.unpaidTripCount} unpaid · ${selectedSummary.totalTripsCount} total",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textMuted
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            // Primary Actions: Settle Balance & Share Summary
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                ZaikiPrimaryButton(
+                                    text = "Settle up",
+                                    enabled = selectedSummary.unpaidTripCount > 0,
+                                    onClick = { showSettleDialog = true },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
                                 )
-                                Text(
-                                    text = selectedSummary.rider.name,
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    color = colors.textPrimary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = selectedSummary.rider.phone?.takeIf { it.isNotBlank() }
-                                        ?: "No phone number set",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.textMuted
+                                ZaikiSecondaryButton(
+                                    text = "Share",
+                                    isAccentTinted = true,
+                                    onClick = {
+                                        copyAndShareSummary(
+                                            context = context,
+                                            summaryText = uiState.formattedShareText
+                                        )
+                                        viewModel.notifyCopiedToClipboard(selectedSummary.rider.name)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
                                 )
                             }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = "UNPAID BALANCE",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.textMuted
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            // Rider Management Row: Edit Rider & Delete Rider
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                ZaikiSecondaryButton(
+                                    text = "Edit Rider",
+                                    onClick = { viewModel.openEditRiderSheet(selectedSummary.rider) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                                 )
-                                Text(
-                                    text = formatMoney(currency, selectedSummary.unpaidBalance),
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    color = if (selectedSummary.unpaidBalance > 0.0) {
-                                        colors.unavailable
-                                    } else {
-                                        colors.available
-                                    },
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                                Text(
-                                    text = "${selectedSummary.unpaidTripCount} unpaid · ${selectedSummary.totalTripsCount} total",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.textMuted
+                                ZaikiSecondaryButton(
+                                    text = "Delete Rider",
+                                    isDestructive = true,
+                                    onClick = { viewModel.requestDeleteRider(selectedSummary.rider) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                                 )
                             }
                         }
+                    }
 
-                        ZaikiFormStatusBanner(
-                            message = uiState.statusBannerMessage,
-                            isError = false
-                        )
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        // Primary Actions: Settle Balance & Share Summary
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            ZaikiPrimaryButton(
-                                text = "Settle Balance",
-                                enabled = selectedSummary.unpaidTripCount > 0,
-                                onClick = { viewModel.settleAllBalanceForRider(selectedSummary.rider) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
+                    // Pre-formatted WhatsApp / Clipboard Summary Preview
+                    item {
+                        ZaikiDetailPanel(title = "SUMMARY TO SHARE") {
+                            Text(
+                                text = uiState.formattedShareText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textBody
                             )
+                            Spacer(modifier = Modifier.height(10.dp))
                             ZaikiSecondaryButton(
-                                text = "Share Summary ↗",
-                                isAccentTinted = true,
+                                text = "Copy text",
                                 onClick = {
-                                    copyAndShareSummary(
-                                        context = context,
-                                        summaryText = uiState.formattedShareText
-                                    )
+                                    copyToClipboard(context, uiState.formattedShareText)
                                     viewModel.notifyCopiedToClipboard(selectedSummary.rider.name)
                                 },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // Rider Management Row: Edit Rider & Delete Rider
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            ZaikiSecondaryButton(
-                                text = "Edit Rider",
-                                onClick = { viewModel.openEditRiderSheet(selectedSummary.rider) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
-                            )
-                            ZaikiSecondaryButton(
-                                text = "Delete Rider",
-                                onClick = { viewModel.requestDeleteRider(selectedSummary.rider) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                isAccentTinted = true,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                             )
                         }
                     }
-                }
 
-                // Pre-formatted WhatsApp / Clipboard Summary Preview
-                item {
-                    ZaikiDetailPanel(title = "PRE-FORMATTED WHATSAPP / CLIPBOARD SUMMARY") {
+                    // Detailed Trip Ledger for this Rider
+                    item {
                         Text(
-                            text = uiState.formattedShareText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textBody
+                            text = "TRIP HISTORY FOR ${selectedSummary.rider.name.uppercase()} (${uiState.selectedRiderTrips.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.highlightText
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        ZaikiSecondaryButton(
-                            text = "Copy Summary Text",
-                            onClick = {
-                                copyToClipboard(context, uiState.formattedShareText)
-                                viewModel.notifyCopiedToClipboard(selectedSummary.rider.name)
-                            },
-                            isAccentTinted = true,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    }
+
+                    items(
+                        items = uiState.selectedRiderTrips,
+                        key = { it.id }
+                    ) { trip ->
+                        TripLedgerDetailCard(
+                            trip = trip,
+                            currencySymbol = currency,
+                            onStatusSelected = { viewModel.setTripPaymentStatus(trip, it) },
+                            onLongPress = { onEditTripClick(trip.id) }
                         )
                     }
                 }
 
-                // Detailed Trip Ledger for this Rider
-                item {
-                    Text(
-                        text = "TRIP HISTORY FOR ${selectedSummary.rider.name.uppercase()} (${uiState.selectedRiderTrips.size})",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.highlight
-                    )
-                }
-
-                items(
-                    items = uiState.selectedRiderTrips,
-                    key = { it.id }
-                ) { trip ->
-                    TripLedgerDetailCard(
-                        trip = trip,
-                        currencySymbol = currency,
-                        onTogglePaid = { viewModel.toggleSingleTripPaid(trip) },
-                        onLongPress = { onEditTripClick(trip.id) }
-                    )
-                }
+                // The sheet covers the screen's own toast, so results are shown here instead.
+                ZaikiStatusToast(
+                    message = uiState.statusBannerMessage,
+                    onTimeout = viewModel::clearStatusBanner,
+                    onUndo = viewModel::undoPaymentChange,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = ZaikiDimens.ScreenHorizontal, vertical = 12.dp)
+                )
             }
         }
     }
@@ -430,12 +473,9 @@ fun RiderSummaryScreen(
             mutableStateOf(editorSheet.existingRider?.phone.orEmpty())
         }
 
-        ModalBottomSheet(
+        ZaikiGlassSheet(
             onDismissRequest = viewModel::dismissRiderEditorSheet,
-            sheetState = editorSheetState,
-            containerColor = colors.sheetBg,
-            contentColor = colors.textPrimary,
-            scrimColor = colors.scrim
+            sheetState = editorSheetState
         ) {
             Column(
                 modifier = Modifier
@@ -458,7 +498,7 @@ fun RiderSummaryScreen(
                         Text(
                             text = if (isEditing) "UPDATE RIDER PROFILE" else "NEW CARPOOL RIDER",
                             style = MaterialTheme.typography.labelMedium,
-                            color = colors.highlight
+                            color = colors.highlightText
                         )
                         Text(
                             text = if (isEditing) "Edit Rider" else "Add New Rider",
@@ -479,7 +519,8 @@ fun RiderSummaryScreen(
                         label = "Rider Name",
                         value = nameInput,
                         onValueChange = { nameInput = it },
-                        placeholder = "e.g., Alex Tan"
+                        placeholder = "e.g., Alex Tan",
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words)
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     ZaikiFormField(
@@ -497,6 +538,7 @@ fun RiderSummaryScreen(
                         if (isEditing && editorSheet.existingRider != null) {
                             ZaikiSecondaryButton(
                                 text = "Delete",
+                                isDestructive = true,
                                 onClick = {
                                     val target = editorSheet.existingRider
                                     viewModel.dismissRiderEditorSheet()
@@ -506,7 +548,7 @@ fun RiderSummaryScreen(
                             )
                         }
                         ZaikiPrimaryButton(
-                            text = if (isEditing) "Save Changes →" else "Add Rider →",
+                            text = if (isEditing) "Save changes" else "Add rider",
                             enabled = nameInput.trim().isNotEmpty(),
                             onClick = { viewModel.saveRider(nameInput, phoneInput) },
                             modifier = Modifier.weight(1f),
@@ -521,49 +563,68 @@ fun RiderSummaryScreen(
     // 3. Delete Rider Confirmation Dialog
     val pendingDelete = uiState.riderPendingDelete
     if (pendingDelete != null) {
-        AlertDialog(
-            onDismissRequest = viewModel::dismissDeleteRiderConfirmation,
-            containerColor = colors.glassFillStrong,
-            titleContentColor = colors.textPrimary,
-            textContentColor = colors.textBody,
-            title = {
-                Column {
-                    Text(
-                        text = "CONFIRM DELETION",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.unavailable
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "Delete ${pendingDelete.name}?",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = colors.textPrimary
-                    )
-                }
-            },
-            text = {
+        ZaikiConfirmDialog(
+            title = "Delete ${pendingDelete.name}?",
+            message = "This removes ${pendingDelete.name} and every trip logged for them, including unpaid ones. " +
+                "It cannot be undone.",
+            confirmLabel = "Delete rider",
+            onConfirm = viewModel::confirmDeleteRider,
+            onDismiss = viewModel::dismissDeleteRiderConfirmation
+        )
+    }
+}
+
+/** Clears a whole balance either way, because this is where people already come to clear it. */
+@Composable
+private fun SettleBalanceDialog(
+    summary: RiderDebtSummary,
+    currencySymbol: String,
+    onSettle: (PaymentStatus) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = ZaikiThemeTokens.colors
+    ZaikiGlassAlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Settle ${summary.rider.name}'s balance?",
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.textPrimary
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
-                    text = "This will permanently remove ${pendingDelete.name} and all trips logged under their profile.",
+                    text = "${countLabel(summary.unpaidTripCount, "unpaid trip")}, " +
+                        "${formatMoney(currencySymbol, summary.unpaidBalance)} in total.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textBody
                 )
-            },
-            confirmButton = {
+                Spacer(modifier = Modifier.height(2.dp))
                 ZaikiPrimaryButton(
-                    text = "Delete Rider",
-                    onClick = viewModel::confirmDeleteRider,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                    text = "Mark as paid",
+                    onClick = { onSettle(PaymentStatus.PAID) },
+                    modifier = Modifier.fillMaxWidth()
                 )
-            },
-            dismissButton = {
                 ZaikiSecondaryButton(
-                    text = "Cancel",
-                    onClick = viewModel::dismissDeleteRiderConfirmation,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                    text = "Waive it all",
+                    onClick = { onSettle(PaymentStatus.WAIVED) },
+                    isAccentTinted = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
-        )
-    }
+        },
+        confirmButton = {
+            ZaikiSecondaryButton(
+                text = "Cancel",
+                onClick = onDismiss,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+            )
+        }
+    )
 }
 
 @Composable
@@ -609,7 +670,7 @@ private fun RiderSummaryCard(
                     Text(
                         text = initials,
                         style = MaterialTheme.typography.titleMedium,
-                        color = colors.highlight,
+                        color = colors.highlightText,
                         fontWeight = FontWeight.ExtraBold
                     )
                 }
@@ -627,7 +688,7 @@ private fun RiderSummaryCard(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "${summary.unpaidTripCount} unpaid · ${summary.totalTripsCount} total trip(s)" +
+                        text = "${summary.unpaidTripCount} unpaid · ${summary.totalTripsCount} total" +
                             if (!summary.rider.phone.isNullOrBlank()) " · ${summary.rider.phone}" else "",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textMuted,
@@ -649,7 +710,7 @@ private fun RiderSummaryCard(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 ZaikiTagPill(
-                    text = if (hasDebt) "OWES →" else "SETTLED",
+                    text = if (hasDebt) "OWES" else "SETTLED",
                     category = if (hasDebt) ZaikiTagCategory.CREATIVE else ZaikiTagCategory.PERSONAL
                 )
             }
@@ -666,9 +727,9 @@ private fun RiderSummaryCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Tap card for ledger & WhatsApp share",
+                text = "Tap to view",
                 style = MaterialTheme.typography.bodySmall,
-                color = colors.textFaint,
+                color = colors.textMuted,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -676,7 +737,7 @@ private fun RiderSummaryCard(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 RiderActionChip(
                     label = "Edit",
-                    color = colors.highlight,
+                    color = colors.highlightText,
                     onClick = onEditRider
                 )
                 RiderActionChip(
@@ -701,7 +762,7 @@ private fun RiderActionChip(
             .clip(ZaikiRadii.Pill)
             .background(color.copy(alpha = 0.12f))
             .border(BorderStroke(1.dp, color.copy(alpha = 0.35f)), ZaikiRadii.Pill)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 14.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(

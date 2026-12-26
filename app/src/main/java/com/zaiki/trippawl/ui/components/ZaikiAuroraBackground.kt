@@ -12,13 +12,23 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import com.zaiki.trippawl.ui.glass.GlassBackdrop
+import com.zaiki.trippawl.ui.glass.LocalAuroraBackdrop
+import com.zaiki.trippawl.ui.glass.glassSource
+import com.zaiki.trippawl.ui.glass.rememberGlassSource
 import com.zaiki.trippawl.ui.theme.ZaikiPalette
 import com.zaiki.trippawl.ui.theme.ZaikiThemeTokens
+import kotlin.math.roundToInt
+
+private const val AURORA_STEPS = 105f
 
 /**
  * Zaiki Design System — Drifting Aurora Backdrop
@@ -26,7 +36,7 @@ import com.zaiki.trippawl.ui.theme.ZaikiThemeTokens
  *
  * Renders the flat dark/light page base + slow drifting purple/pink/blue aurora blobs
  * (`@keyframes heroAurora` 7s alternate) + subtle diagonal light grid so glassmorphic
- * cards refract rich color beneath them.
+ * cards refract rich color beneath them. The page is recorded as [LocalAuroraBackdrop] for [content].
  */
 @Composable
 fun ZaikiAuroraBackground(
@@ -36,7 +46,7 @@ fun ZaikiAuroraBackground(
     val colors = ZaikiThemeTokens.colors
     val infiniteTransition = rememberInfiniteTransition(label = "heroAurora")
 
-    val drift by infiniteTransition.animateFloat(
+    val smoothDrift by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -46,14 +56,25 @@ fun ZaikiAuroraBackground(
         label = "auroraDrift"
     )
 
+    // Glass redraws whenever the aurora does. The blobs are soft and slow, so about 15 steps a
+    // second look the same as every frame and leave the screen idle in between.
+    val drift by remember {
+        derivedStateOf { (smoothDrift * AURORA_STEPS).roundToInt() / AURORA_STEPS }
+    }
+
     val strength = colors.auroraStrength
+    val auroraSource = rememberGlassSource()
+    val auroraBackdrop = remember(auroraSource) { GlassBackdrop(listOf(auroraSource)) }
 
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.bgPage)
+        modifier = modifier.fillMaxSize()
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .glassSource(auroraSource)
+                .background(colors.bgPage)
+        ) {
             val w = size.width
             val h = size.height
             if (w <= 0f || h <= 0f) return@Canvas
@@ -119,6 +140,8 @@ fun ZaikiAuroraBackground(
             )
         }
 
-        content()
+        CompositionLocalProvider(LocalAuroraBackdrop provides auroraBackdrop) {
+            content()
+        }
     }
 }

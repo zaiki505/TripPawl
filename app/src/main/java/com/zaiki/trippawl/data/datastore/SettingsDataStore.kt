@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -52,6 +53,7 @@ class SettingsDataStore @Inject constructor(
         val TRIGGER_BLUETOOTH_NAMES = stringSetPreferencesKey("trigger_bluetooth_names")
         val AUTO_DETECT_SPEED_THRESHOLD_KMH = doublePreferencesKey("auto_detect_speed_threshold_kmh")
         val IS_DARK_THEME = booleanPreferencesKey("is_dark_theme")
+        val GLASS_FROST = floatPreferencesKey("glass_frost")
         val UNPAID_REMINDER_ENABLED = booleanPreferencesKey("unpaid_reminder_enabled")
         val UNPAID_REMINDER_INTERVAL_DAYS = intPreferencesKey("unpaid_reminder_interval_days")
         val LAST_UNPAID_REMINDER_TIMESTAMP = longPreferencesKey("last_unpaid_reminder_timestamp")
@@ -134,6 +136,7 @@ class SettingsDataStore @Inject constructor(
                 autoDetectSpeedThresholdKmh = prefs[Keys.AUTO_DETECT_SPEED_THRESHOLD_KMH]
                     ?: PricingSettings.DEFAULT_SPEED_THRESHOLD_KMH,
                 isDarkTheme = prefs[Keys.IS_DARK_THEME] ?: true,
+                glassFrost = prefs[Keys.GLASS_FROST] ?: PricingSettings.DEFAULT_GLASS_FROST,
                 unpaidReminderEnabled = prefs[Keys.UNPAID_REMINDER_ENABLED] ?: true,
                 unpaidReminderInterval = reminderInterval,
                 lastUnpaidReminderTimestamp = prefs[Keys.LAST_UNPAID_REMINDER_TIMESTAMP] ?: 0L
@@ -213,11 +216,20 @@ class SettingsDataStore @Inject constructor(
         }
     }
 
+    /** Stored on its own, like the theme, so saving the pricing form never overwrites it. */
+    suspend fun setGlassFrost(frost: Float) {
+        dataStore.edit { prefs ->
+            prefs[Keys.GLASS_FROST] = frost.coerceIn(0f, 1f)
+        }
+    }
+
     suspend fun resetToDefaults() {
         dataStore.edit { prefs ->
             val currentTheme = prefs[Keys.IS_DARK_THEME] ?: true
+            val currentFrost = prefs[Keys.GLASS_FROST]
             prefs.clear()
             prefs[Keys.IS_DARK_THEME] = currentTheme
+            if (currentFrost != null) prefs[Keys.GLASS_FROST] = currentFrost
         }
     }
 

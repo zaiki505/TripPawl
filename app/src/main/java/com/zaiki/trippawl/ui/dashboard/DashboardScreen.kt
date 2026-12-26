@@ -26,25 +26,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
-import com.zaiki.trippawl.data.local.entity.DriveLogEntity
-import com.zaiki.trippawl.data.local.entity.DriveLogStatus
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
@@ -59,7 +59,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,34 +74,47 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.zaiki.trippawl.data.local.entity.DriveLogEntity
+import com.zaiki.trippawl.data.local.entity.DriveLogStatus
 import com.zaiki.trippawl.domain.model.GroupedTrip
+import com.zaiki.trippawl.domain.model.countLabel
+import com.zaiki.trippawl.domain.model.PaymentStatus
 import com.zaiki.trippawl.domain.model.Rider
+import com.zaiki.trippawl.domain.model.Trip
+import com.zaiki.trippawl.domain.model.paymentStatus
 import com.zaiki.trippawl.tracking.CompletedDriveSummary
 import com.zaiki.trippawl.tracking.DriveTrackingState
 import com.zaiki.trippawl.ui.components.CyberCatMascot
 import com.zaiki.trippawl.ui.components.ZaikiBackToTopButton
 import com.zaiki.trippawl.ui.components.ZaikiBentoCard
 import com.zaiki.trippawl.ui.components.ZaikiCircularAddFab
+import com.zaiki.trippawl.ui.components.ZaikiConfirmDialog
 import com.zaiki.trippawl.ui.components.ZaikiDetailPanel
 import com.zaiki.trippawl.ui.components.ZaikiFilterChip
 import com.zaiki.trippawl.ui.components.ZaikiFormField
-import com.zaiki.trippawl.ui.components.ZaikiFormStatusBanner
 import com.zaiki.trippawl.ui.components.ZaikiHairlineDivider
 import com.zaiki.trippawl.ui.components.ZaikiPaymentStatusChip
 import com.zaiki.trippawl.ui.components.ZaikiPrimaryButton
 import com.zaiki.trippawl.ui.components.ZaikiSecondaryButton
 import com.zaiki.trippawl.ui.components.ZaikiSectionHeader
+import com.zaiki.trippawl.ui.components.ZaikiStatusToast
 import com.zaiki.trippawl.ui.components.ZaikiTagCategory
 import com.zaiki.trippawl.ui.components.ZaikiTagPill
 import com.zaiki.trippawl.ui.components.ZaikiThemeToggleButton
 import com.zaiki.trippawl.ui.components.zaikiSquishClickable
+import com.zaiki.trippawl.ui.glass.LocalAuroraBackdrop
+import com.zaiki.trippawl.ui.glass.ZaikiGlassAlertDialog
+import com.zaiki.trippawl.ui.glass.ZaikiGlassSheet
+import com.zaiki.trippawl.ui.glass.glassSource
+import com.zaiki.trippawl.ui.glass.plus
+import com.zaiki.trippawl.ui.glass.rememberGlassSource
 import com.zaiki.trippawl.ui.theme.ZaikiDimens
 import com.zaiki.trippawl.ui.theme.ZaikiRadii
 import com.zaiki.trippawl.ui.theme.ZaikiThemeTokens
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /**
  * Dashboard (Home Screen)
@@ -126,6 +145,8 @@ fun DashboardScreen(
     var hasBackgroundLocation by remember { mutableStateOf(checkBackgroundLocationPermission(context)) }
     var showBackgroundPermissionDialog by remember { mutableStateOf(false) }
     var pendingStartDriveAfterBgPrompt by remember { mutableStateOf(false) }
+    var showLocationDeniedDialog by remember { mutableStateOf(false) }
+    var driveLogToDelete by remember { mutableStateOf<DriveLogEntity?>(null) }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -163,6 +184,10 @@ fun DashboardScreen(
             showBackgroundPermissionDialog = true
         } else if (hasForegroundLocation) {
             viewModel.startRealGpsDrive()
+        } else {
+            // Android stops showing its own prompt after two refusals, so point to Settings instead.
+            pendingStartDriveAfterBgPrompt = false
+            showLocationDeniedDialog = true
         }
     }
 
@@ -217,10 +242,16 @@ fun DashboardScreen(
         }
     }
 
+    // The floating buttons sit above the list, so they bend it along with the aurora.
+    val listSource = rememberGlassSource()
+    val floatingBackdrop = LocalAuroraBackdrop.current + listSource
+
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .glassSource(listSource),
             contentPadding = ZaikiDimens.screenPadding(
                 bottom = ZaikiDimens.NavPillClearance + ZaikiDimens.FabClearance
             ),
@@ -237,7 +268,7 @@ fun DashboardScreen(
                         Text(
                             text = "HI THERE 👋, WELCOME TO",
                             style = MaterialTheme.typography.labelMedium,
-                            color = colors.highlight,
+                            color = colors.highlightText,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(2.dp))
@@ -252,7 +283,7 @@ fun DashboardScreen(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "${uiState.settings.vehicleName} · ${uiState.settings.preferredFuelType} · Auto-Track & Split",
+                            text = "${uiState.settings.vehicleName} · ${uiState.settings.preferredFuelType}",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textMuted
                         )
@@ -296,7 +327,7 @@ fun DashboardScreen(
                         Text(
                             text = "TOTAL UNCOLLECTED DEBT",
                             style = MaterialTheme.typography.labelMedium,
-                            color = colors.highlight
+                            color = colors.highlightText
                         )
                         ZaikiTagPill(
                             text = "${uiState.metrics.unpaidTripCount} UNPAID",
@@ -322,7 +353,7 @@ fun DashboardScreen(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = if (uiState.metrics.unpaidTripCount > 0) {
-                            "Tap to inspect passenger balances & export to WhatsApp / Telegram →"
+                            "Tap to see who owes what and share a summary."
                         } else {
                             "Everyone is settled up! Clean carpool slate."
                         },
@@ -337,25 +368,20 @@ fun DashboardScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             ZaikiSecondaryButton(
-                                text = "Remind Me to Collect",
+                                text = "Remind me",
                                 isAccentTinted = true,
                                 onClick = viewModel::sendUnpaidTripsAlert,
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
                             )
                             ZaikiSecondaryButton(
-                                text = "View Riders →",
+                                text = "View riders",
                                 onClick = onViewRidersClick,
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
                             )
                         }
                     }
-
-                    ZaikiFormStatusBanner(
-                        message = uiState.statusBannerMessage,
-                        isError = false
-                    )
                 }
             }
 
@@ -405,7 +431,7 @@ fun DashboardScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "${uiState.metrics.currentMonthTripCount} trip(s) $periodQualifier",
+                            text = countLabel(uiState.metrics.currentMonthTripCount, "trip"),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textMuted,
                             maxLines = 1,
@@ -438,7 +464,7 @@ fun DashboardScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "${uiState.metrics.settledTripCount} paid share(s) $periodQualifier",
+                            text = countLabel(uiState.metrics.settledTripCount, "paid share"),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textMuted,
                             maxLines = 1,
@@ -465,7 +491,7 @@ fun DashboardScreen(
                             Text(
                                 text = if (isAllTime) "WAIVED CARPOOL FARES" else "WAIVED FARES (${uiState.timeFilter.label.uppercase()})",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = colors.highlight
+                                color = colors.highlightText
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
@@ -476,7 +502,7 @@ fun DashboardScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Carpool shares forgiven for friends & colleagues (${uiState.metrics.waivedTripCount} waived$waivedPeriodQualifier)",
+                                text = "Rides you gave for free$waivedPeriodQualifier",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textMuted
                             )
@@ -493,13 +519,14 @@ fun DashboardScreen(
             // 6. GPS Drive Logs (Section Header & List) — with extra top spacing from Waived Fares card
             item {
                 ZaikiSectionHeader(
-                    kicker = "GPS DRIVE SENSORS",
+                    kicker = "WAITING FOR REVIEW",
                     title = "GPS Drive Logs",
                     modifier = Modifier.padding(top = 12.dp),
                     trailingContent = {
-                        if (uiState.recentDriveLogs.isNotEmpty()) {
+                        val pendingCount = uiState.recentDriveLogs.count { it.logStatus == DriveLogStatus.PENDING }
+                        if (pendingCount > 0) {
                             ZaikiTagPill(
-                                text = "${uiState.recentDriveLogs.size} pending",
+                                text = "$pendingCount pending",
                                 category = ZaikiTagCategory.SYSTEM
                             )
                         }
@@ -513,7 +540,7 @@ fun DashboardScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                     ) {
                         Text(
-                            text = "No unsaved GPS drives waiting for review",
+                            text = "No drives to review",
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.textMuted
                         )
@@ -527,7 +554,7 @@ fun DashboardScreen(
                     DriveLogDashboardCard(
                         log = log,
                         onReopen = { viewModel.reopenDriveLog(log) },
-                        onDelete = { viewModel.deleteDriveLog(log.id) }
+                        onDelete = { driveLogToDelete = log }
                     )
                 }
             }
@@ -541,7 +568,7 @@ fun DashboardScreen(
                     trailingContent = {
                         if (uiState.recentGroupedTrips.isNotEmpty()) {
                             ZaikiSecondaryButton(
-                                text = "View All →",
+                                text = "View all",
                                 onClick = onViewAllTripsClick,
                                 isAccentTinted = true,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
@@ -583,7 +610,8 @@ fun DashboardScreen(
                     RecentGroupedTripDashboardCard(
                         group = group,
                         currencySymbol = currency,
-                        onTogglePaid = { viewModel.toggleGroupedTripPayment(group) },
+                        onStatusSelected = { viewModel.setGroupPaymentStatus(group, it) },
+                        onRiderStatusSelected = viewModel::setSharePaymentStatus,
                         onCardClick = { onEditTripClick(group.primaryTripId) }
                     )
                 }
@@ -617,7 +645,9 @@ fun DashboardScreen(
             },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 27.dp, bottom = 148.dp)
+                .navigationBarsPadding()
+                .padding(end = 27.dp, bottom = 148.dp),
+            backdrop = floatingBackdrop
         )
 
         // Floating Action Button (FAB): Circular purple '+' positioned right above the floating NavPill
@@ -625,7 +655,49 @@ fun DashboardScreen(
             onClick = onLogNewTripClick,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 22.dp, bottom = 82.dp)
+                .navigationBarsPadding()
+                .padding(end = 22.dp, bottom = 82.dp),
+            backdrop = floatingBackdrop
+        )
+
+        ZaikiStatusToast(
+            message = uiState.statusBannerMessage,
+            onTimeout = viewModel::clearStatusBanner,
+            onUndo = viewModel::undoPaymentChange,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .navigationBarsPadding()
+                .padding(start = ZaikiDimens.ScreenHorizontal, end = 88.dp, bottom = 84.dp)
+        )
+    }
+
+    driveLogToDelete?.let { log ->
+        ZaikiConfirmDialog(
+            title = "Delete this drive?",
+            message = "The ${formatDecimal(log.distanceKm)} km drive has not been saved as a trip. " +
+                "Deleting it cannot be undone.",
+            confirmLabel = "Delete drive",
+            onConfirm = {
+                driveLogToDelete = null
+                viewModel.deleteDriveLog(log.id)
+            },
+            onDismiss = { driveLogToDelete = null }
+        )
+    }
+
+    if (showLocationDeniedDialog) {
+        ZaikiConfirmDialog(
+            title = "Location is off for TripPawl",
+            message = "TripPawl needs your location to measure a drive. You can allow it in Settings, " +
+                "or log the trip by hand with the + button.",
+            confirmLabel = "Open Settings",
+            dismissLabel = "Not now",
+            isDestructive = false,
+            onConfirm = {
+                showLocationDeniedDialog = false
+                openAppLocationPermissionSettings(context)
+            },
+            onDismiss = { showLocationDeniedDialog = false }
         )
     }
 
@@ -635,12 +707,9 @@ fun DashboardScreen(
         var quickRiderName by remember { mutableStateOf("") }
         var quickRiderPhone by remember { mutableStateOf("") }
 
-        ModalBottomSheet(
+        ZaikiGlassSheet(
             onDismissRequest = viewModel::dismissPassengerPrompt,
-            sheetState = promptSheetState,
-            containerColor = colors.sheetBg,
-            contentColor = colors.textPrimary,
-            scrimColor = colors.scrim
+            sheetState = promptSheetState
         ) {
             Column(
                 modifier = Modifier
@@ -673,20 +742,26 @@ fun DashboardScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
                     }
+                    Spacer(modifier = Modifier.width(8.dp))
                     ZaikiTagPill(
-                        text = "${uiState.driveState.selectedPassengerIds.size.coerceAtLeast(1)} PAX",
+                        text = "${uiState.driveState.selectedPassengerIds.size} PAX",
                         category = ZaikiTagCategory.PERSONAL
                     )
                 }
 
                 Text(
-                    text = "Check the passengers in your car. GPS distance is being logged automatically in the background.",
+                    text = "Tick who is in the car. Your distance is already being recorded.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textMuted
                 )
 
-                // Quick-Select Checkboxes for Saved Passengers
-                ZaikiBentoCard {
+                // Quick-Select Checkboxes for Saved Passengers. This part scrolls and gives way first, so
+                // the confirm button stays reachable with a long roster or the keyboard open.
+                ZaikiBentoCard(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                ) {
                     if (uiState.savedRiders.isEmpty()) {
                         Text(
                             text = "No saved passengers yet. Add one quickly below:",
@@ -720,7 +795,8 @@ fun DashboardScreen(
                             label = "",
                             value = quickRiderName,
                             onValueChange = { quickRiderName = it },
-                            placeholder = "+ Quick add passenger name...",
+                            placeholder = "New passenger name",
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                             modifier = Modifier.weight(1f)
                         )
                         ZaikiSecondaryButton(
@@ -739,7 +815,11 @@ fun DashboardScreen(
 
                 val selectedCount = uiState.driveState.selectedPassengerIds.size
                 ZaikiPrimaryButton(
-                    text = "Confirm $selectedCount Passenger(s) & Drive →",
+                    text = when (selectedCount) {
+                        0 -> "Continue without passengers"
+                        1 -> "Confirm 1 passenger"
+                        else -> "Confirm $selectedCount passengers"
+                    },
                     onClick = viewModel::dismissPassengerPrompt,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -761,7 +841,7 @@ fun DashboardScreen(
 
     // Modal 3: Prompt to Grant "Allow all the time" Background GPS Permission (Android 10+)
     if (showBackgroundPermissionDialog && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        AlertDialog(
+        ZaikiGlassAlertDialog(
             onDismissRequest = {
                 showBackgroundPermissionDialog = false
                 if (pendingStartDriveAfterBgPrompt) {
@@ -769,15 +849,12 @@ fun DashboardScreen(
                     viewModel.startRealGpsDrive()
                 }
             },
-            containerColor = colors.glassFillStrong,
-            titleContentColor = colors.textPrimary,
-            textContentColor = colors.textBody,
             title = {
                 Column {
                     Text(
                         text = "BACKGROUND GPS PERMISSION",
                         style = MaterialTheme.typography.labelMedium,
-                        color = colors.highlight
+                        color = colors.highlightText
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
@@ -797,7 +874,7 @@ fun DashboardScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     ZaikiPrimaryButton(
-                        text = "Select 'Allow all the time' →",
+                        text = "Choose 'Allow all the time'",
                         onClick = {
                             showBackgroundPermissionDialog = false
                             backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
@@ -822,6 +899,7 @@ fun DashboardScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LiveDriveTelemetryCard(
     driveState: DriveTrackingState,
@@ -856,13 +934,13 @@ private fun LiveDriveTelemetryCard(
                             .background(colors.available)
                     )
                     Text(
-                        text = "AUTO DRIVE & GPS TELEMETRY",
+                        text = "AUTO DRIVE",
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.available
                     )
                 }
                 ZaikiTagPill(
-                    text = if (hasBackgroundLocationPermission) "BG GPS: ALWAYS ✓" else "BG GPS NEEDED",
+                    text = if (hasBackgroundLocationPermission) "LOCATION READY" else "NEEDS LOCATION",
                     category = if (hasBackgroundLocationPermission) {
                         ZaikiTagCategory.PERSONAL
                     } else {
@@ -880,21 +958,21 @@ private fun LiveDriveTelemetryCard(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Auto-starts ONLY when connected to your set Car Bluetooth device AND speed exceeds ${speedThresholdKmh.toInt()} km/h.",
+                text = "Recording starts by itself once your car Bluetooth is connected and you drive faster than ${speedThresholdKmh.toInt()} km/h.",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textMuted
             )
 
             Spacer(modifier = Modifier.height(8.dp))
-            Row(
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 ZaikiTagPill(
                     text = if (driveState.isCarBluetoothConnected) {
-                        "BT: ${driveState.connectedBluetoothDeviceLabel ?: "Connected"} ✓"
+                        "Bluetooth: ${driveState.connectedBluetoothDeviceLabel ?: "Connected"}"
                     } else {
-                        "BT: Waiting"
+                        "Bluetooth: waiting"
                     },
                     category = if (driveState.isCarBluetoothConnected) {
                         ZaikiTagCategory.PERSONAL
@@ -903,7 +981,7 @@ private fun LiveDriveTelemetryCard(
                     }
                 )
                 ZaikiTagPill(
-                    text = "Speed ≥ ${speedThresholdKmh.toInt()} km/h (${String.format(Locale.US, "%.0f", driveState.currentSpeedKmh)} km/h)",
+                    text = "Speed: ${String.format(Locale.US, "%.0f", driveState.currentSpeedKmh)} km/h",
                     category = if (driveState.currentSpeedKmh >= speedThresholdKmh) {
                         ZaikiTagCategory.PERSONAL
                     } else {
@@ -925,19 +1003,19 @@ private fun LiveDriveTelemetryCard(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "BACKGROUND GPS PERMISSION",
+                                text = "LOCATION PERMISSION",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colors.unavailable
                             )
                             Text(
-                                text = "Set Location to 'Allow all the time' so GPS works in the background.",
+                                text = "Choose 'Allow all the time' so drives keep recording with the screen off.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textBody
                             )
                         }
                         Spacer(modifier = Modifier.padding(start = 8.dp))
                         ZaikiSecondaryButton(
-                            text = "Allow Always →",
+                            text = "Allow",
                             isAccentTinted = true,
                             onClick = onRequestBackgroundPermission,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
@@ -983,7 +1061,7 @@ private fun LiveDriveTelemetryCard(
                             .background(colors.available)
                     )
                     Text(
-                        text = "● RECORDING DRIVE LIVE",
+                        text = "RECORDING DRIVE",
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.available,
                         fontWeight = FontWeight.ExtraBold
@@ -1026,12 +1104,12 @@ private fun LiveDriveTelemetryCard(
                     Text(
                         text = "SHARE / PERSON (${driveState.selectedPassengerIds.size.coerceAtLeast(1)} PAX)",
                         style = MaterialTheme.typography.labelSmall,
-                        color = colors.highlight
+                        color = colors.highlightText
                     )
                     Text(
                         text = formatMoney(currencySymbol, liveSharePerPerson),
                         style = MaterialTheme.typography.displaySmall,
-                        color = colors.highlight,
+                        color = colors.highlightText,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
@@ -1091,7 +1169,8 @@ internal fun PassengerCheckboxRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .zaikiSquishClickable(onClick = onToggle)
+            .zaikiSquishClickable(role = Role.Checkbox, onClick = onToggle)
+            .semantics { toggleableState = ToggleableState(checked) }
             .clip(ZaikiRadii.Panel)
             .background(bgColor)
             .border(BorderStroke(1.dp, borderColor), ZaikiRadii.Panel)
@@ -1119,9 +1198,9 @@ internal fun PassengerCheckboxRow(
             modifier = Modifier
                 .size(24.dp)
                 .clip(ZaikiRadii.Button)
-                .background(if (checked) colors.highlight else Color.Transparent)
+                .background(if (checked) colors.highlightFill else Color.Transparent)
                 .border(
-                    BorderStroke(1.5.dp, if (checked) colors.highlight else colors.textMuted),
+                    BorderStroke(1.5.dp, if (checked) colors.highlightFill else colors.textMuted),
                     ZaikiRadii.Button
                 ),
             contentAlignment = Alignment.Center
@@ -1149,24 +1228,21 @@ private fun DriveCompletedSplitSheet(
 ) {
     val colors = ZaikiThemeTokens.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
+    val timeFormat = SimpleDateFormat("HH:mm", Locale.US)
 
-    var tripNameInput by remember(summary) { mutableStateOf("") }
-    var selectedIds by remember(summary) {
-        mutableStateOf(
-            summary.selectedPassengerIds.ifEmpty {
-                savedRiders.take(1).map { it.id }.toSet()
-            }
-        )
-    }
-    var distanceInput by remember(summary) {
+    // Keyed on the drive, not on the summary, whose log id arrives a moment later and would wipe the form.
+    val driveKey = summary.startTimeMillis
+    var showDiscardDialog by remember(driveKey) { mutableStateOf(false) }
+    var tripNameInput by remember(driveKey) { mutableStateOf("") }
+    var selectedIds by remember(driveKey) { mutableStateOf(summary.selectedPassengerIds) }
+    var distanceInput by remember(driveKey) {
         mutableStateOf(String.format(Locale.US, "%.2f", summary.distanceDrivenKm))
     }
-    var tollInput by remember(summary) { mutableStateOf("") }
-    var parkingInput by remember(summary) { mutableStateOf("") }
-    var customRiderFareInput by remember(summary) { mutableStateOf("") }
-    var isPaid by remember(summary) { mutableStateOf(false) }
-    var isWaived by remember(summary) { mutableStateOf(false) }
+    var tollInput by remember(driveKey) { mutableStateOf("") }
+    var parkingInput by remember(driveKey) { mutableStateOf("") }
+    var customRiderFareInput by remember(driveKey) { mutableStateOf("") }
+    var isPaid by remember(driveKey) { mutableStateOf(false) }
+    var isWaived by remember(driveKey) { mutableStateOf(false) }
 
     val parsedDistance = distanceInput.toDoubleOrNull() ?: summary.distanceDrivenKm
     val parsedToll = tollInput.toDoubleOrNull() ?: 0.0
@@ -1180,12 +1256,9 @@ private fun DriveCompletedSplitSheet(
     )
     val effectiveSharePerPerson = parsedCustomRiderFare ?: preview.riderShare
 
-    ModalBottomSheet(
-        onDismissRequest = viewModel::dismissCompletedDrive,
-        sheetState = sheetState,
-        containerColor = colors.sheetBg,
-        contentColor = colors.textPrimary,
-        scrimColor = colors.scrim
+    ZaikiGlassSheet(
+        onDismissRequest = viewModel::postponeCompletedDrive,
+        sheetState = sheetState
     ) {
         LazyColumn(
             modifier = Modifier
@@ -1207,25 +1280,27 @@ private fun DriveCompletedSplitSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "DRIVE COMPLETED · ${summary.gpsPointsCount} GPS COORDS",
+                            text = "DRIVE COMPLETED",
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.available
                         )
                         Text(
-                            text = "Confirm Split & Overrides",
+                            text = "Save this drive",
                             style = MaterialTheme.typography.headlineSmall,
                             color = colors.textPrimary,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "Start: ${timeFormat.format(Date(summary.startTimeMillis))} → Arrival: ${timeFormat.format(Date(summary.arrivalTimeMillis))}",
+                            text = "${timeFormat.format(Date(summary.startTimeMillis))} to ${timeFormat.format(Date(summary.arrivalTimeMillis))}",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textMuted
                         )
                     }
+                    Spacer(modifier = Modifier.width(8.dp))
                     ZaikiSecondaryButton(
                         text = "Discard",
-                        onClick = viewModel::dismissCompletedDrive,
+                        isDestructive = true,
+                        onClick = { showDiscardDialog = true },
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
                     )
                 }
@@ -1235,13 +1310,13 @@ private fun DriveCompletedSplitSheet(
             item {
                 ZaikiBentoCard {
                     Text(
-                        text = "1. TRIP NAME, GPS DISTANCE & OVERRIDES",
+                        text = "1. TRIP DETAILS",
                         style = MaterialTheme.typography.labelMedium,
-                        color = colors.highlight
+                        color = colors.highlightText
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     ZaikiFormField(
-                        label = "Trip Name / Label",
+                        label = "Trip name (optional)",
                         value = tripNameInput,
                         onValueChange = { tripNameInput = it },
                         placeholder = "e.g., Monday Class, Campus Run..."
@@ -1263,7 +1338,7 @@ private fun DriveCompletedSplitSheet(
                     }
                     Spacer(modifier = Modifier.height(10.dp))
                     ZaikiFormField(
-                        label = "GPS Distance Driven",
+                        label = "Distance",
                         value = distanceInput,
                         onValueChange = { distanceInput = it },
                         suffix = "km",
@@ -1275,7 +1350,7 @@ private fun DriveCompletedSplitSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         ZaikiFormField(
-                            label = "Toll Fees (Override)",
+                            label = "Toll",
                             value = tollInput,
                             onValueChange = { tollInput = it },
                             placeholder = "0.00",
@@ -1284,7 +1359,7 @@ private fun DriveCompletedSplitSheet(
                             modifier = Modifier.weight(1f)
                         )
                         ZaikiFormField(
-                            label = "Parking Fees (Override)",
+                            label = "Parking",
                             value = parkingInput,
                             onValueChange = { parkingInput = it },
                             placeholder = "0.00",
@@ -1295,7 +1370,7 @@ private fun DriveCompletedSplitSheet(
                     }
                     Spacer(modifier = Modifier.height(10.dp))
                     ZaikiFormField(
-                        label = "Custom Payment Override per Rider (Optional)",
+                        label = "Each rider pays (optional)",
                         value = customRiderFareInput,
                         onValueChange = { customRiderFareInput = it },
                         placeholder = "Auto (${String.format(Locale.US, "%.2f", preview.riderShare)})",
@@ -1309,9 +1384,9 @@ private fun DriveCompletedSplitSheet(
             item {
                 ZaikiBentoCard {
                     Text(
-                        text = "2. GROUPED PASSENGERS (${selectedIds.size} SELECTED)",
+                        text = "2. PASSENGERS (${selectedIds.size} SELECTED)",
                         style = MaterialTheme.typography.labelMedium,
-                        color = colors.highlight
+                        color = colors.highlightText
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     if (savedRiders.isEmpty()) {
@@ -1382,7 +1457,7 @@ private fun DriveCompletedSplitSheet(
             // 3. Automatic Cost & Split Formula Breakdown
             item {
                 ZaikiDetailPanel(
-                    title = "AUTOMATIC COST & SPLIT CALCULATION",
+                    title = "COST AND SPLIT",
                     borderColor = colors.borderAccent
                 ) {
                     Text(
@@ -1396,9 +1471,9 @@ private fun DriveCompletedSplitSheet(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = if (preview.isShortTrip) {
-                            "Short-Trip Rule: Every passenger pays flat ${formatMoney(currencySymbol, preview.riderShare)} for 1 trip (${preview.passengerCount} passenger(s))"
+                            "Short-Trip Rule: Every passenger pays flat ${formatMoney(currencySymbol, preview.riderShare)} for 1 trip (${countLabel(preview.passengerCount, "passenger")})"
                         } else {
-                            "Split Formula: ${formatMoney(currencySymbol, preview.totalTripFare)} ÷ ${preview.totalOccupants} occupants (${preview.passengerCount} passenger(s) + 1 driver)"
+                            "Split Formula: ${formatMoney(currencySymbol, preview.totalTripFare)} ÷ ${preview.totalOccupants} occupants (${countLabel(preview.passengerCount, "passenger")} + 1 driver)"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textMuted
@@ -1412,13 +1487,13 @@ private fun DriveCompletedSplitSheet(
                         Text(
                             text = "SHARE PER PERSON:",
                             style = MaterialTheme.typography.labelLarge,
-                            color = colors.highlight,
+                            color = colors.highlightText,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = formatMoney(currencySymbol, effectiveSharePerPerson),
                             style = MaterialTheme.typography.headlineMedium,
-                            color = colors.highlight,
+                            color = colors.highlightText,
                             fontWeight = FontWeight.ExtraBold
                         )
                     }
@@ -1426,8 +1501,14 @@ private fun DriveCompletedSplitSheet(
             }
 
             item {
+                val needsPassenger = savedRiders.isNotEmpty() && selectedIds.isEmpty()
                 ZaikiPrimaryButton(
-                    text = "Save Group (${selectedIds.size.coerceAtLeast(1)} Pax · Total ${formatMoney(currencySymbol, effectiveSharePerPerson * preview.passengerCount)}) →",
+                    text = if (needsPassenger) {
+                        "Choose a passenger to save"
+                    } else {
+                        "Save trip · ${formatMoney(currencySymbol, effectiveSharePerPerson * preview.passengerCount)}"
+                    },
+                    enabled = !needsPassenger,
                     onClick = {
                         viewModel.saveCompletedDrive(
                             tripName = tripNameInput,
@@ -1445,17 +1526,32 @@ private fun DriveCompletedSplitSheet(
             }
         }
     }
+
+    if (showDiscardDialog) {
+        ZaikiConfirmDialog(
+            title = "Discard this drive?",
+            message = "It will not be saved as a trip. You can still find it under GPS Drive Logs until you delete it.",
+            confirmLabel = "Discard",
+            onConfirm = {
+                showDiscardDialog = false
+                viewModel.dismissCompletedDrive()
+            },
+            onDismiss = { showDiscardDialog = false }
+        )
+    }
 }
 
 @Composable
 private fun RecentGroupedTripDashboardCard(
     group: GroupedTrip,
     currencySymbol: String,
-    onTogglePaid: () -> Unit,
+    onStatusSelected: (PaymentStatus) -> Unit,
+    onRiderStatusSelected: (Trip, PaymentStatus) -> Unit,
     onCardClick: () -> Unit
 ) {
     val colors = ZaikiThemeTokens.colors
     val dateFormat = SimpleDateFormat("dd MMM · HH:mm", Locale.US)
+    val hasSeveralRiders = group.passengerShares.size > 1
 
     ZaikiBentoCard(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -1472,67 +1568,38 @@ private fun RecentGroupedTripDashboardCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = group.displayTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    ZaikiTagPill(
-                        text = "${group.passengerCount} Pax",
-                        category = ZaikiTagCategory.PERSONAL
-                    )
-                    ZaikiTagPill(
-                        text = if (group.isAutoTracked) "GPS" else if (group.isShortTrip) "Short" else "Long",
-                        category = if (group.isAutoTracked) {
-                            ZaikiTagCategory.PERSONAL
-                        } else if (group.isShortTrip) {
-                            ZaikiTagCategory.WEB
-                        } else {
-                            ZaikiTagCategory.SYSTEM
-                        }
-                    )
-                    group.recurrenceSummaryLabel?.let { recLabel ->
-                        ZaikiTagPill(
-                            text = recLabel,
-                            category = ZaikiTagCategory.WEB
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                val paxSubtitle = buildString {
-                    if (group.tripName.isNotBlank()) {
-                        append(group.passengerNamesSummary)
-                    } else {
-                        append("Pax: ${group.passengerNamesSummary}")
-                    }
-                    if (group.vehicleName.isNotBlank()) {
-                        append(" · ${group.vehicleName}")
-                    }
-                }
-
                 Text(
-                    text = paxSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textBody,
-                    fontWeight = FontWeight.Medium,
+                    text = group.displayTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                GroupedTripTags(group)
+                Spacer(modifier = Modifier.height(5.dp))
 
-                Spacer(modifier = Modifier.height(2.dp))
+                // Riders are left out when the title or the chips below already name them.
+                val paxSubtitle = listOfNotNull(
+                    group.passengerNamesSummary.takeIf { group.tripName.isNotBlank() && !hasSeveralRiders },
+                    group.vehicleName.takeIf { it.isNotBlank() }
+                ).joinToString(" · ")
+
+                if (paxSubtitle.isNotEmpty()) {
+                    Text(
+                        text = paxSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textBody,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                }
 
                 Text(
-                    text = "${dateFormat.format(Date(group.tripDate))} · ${formatDecimal(group.distanceKm)} km · ${formatMoney(currencySymbol, group.sharePerPerson)}/pax",
+                    text = "${dateFormat.format(Date(group.tripDate))} · ${formatDecimal(group.distanceKm)} km ",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textMuted,
                     maxLines = 1,
@@ -1544,7 +1611,7 @@ private fun RecentGroupedTripDashboardCard(
                     Text(
                         text = "Note: ${group.tripNotes}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = colors.highlight,
+                        color = colors.highlightText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1557,18 +1624,83 @@ private fun RecentGroupedTripDashboardCard(
                 Text(
                     text = formatMoney(currencySymbol, group.totalPassengersFare),
                     style = MaterialTheme.typography.titleLarge,
-                    color = if (group.isAllPaid) colors.available else colors.highlight,
+                    color = if (group.isAllPaid) colors.available else colors.highlightText,
                     fontWeight = FontWeight.ExtraBold,
                     maxLines = 1
                 )
                 Spacer(modifier = Modifier.height(5.dp))
                 ZaikiPaymentStatusChip(
-                    isPaid = group.isAllPaid,
-                    isWaived = group.isAllWaived,
-                    onClick = onTogglePaid,
-                    showQuickActionHint = !group.isAllPaid && !group.isAllWaived
+                    status = group.paymentStatus,
+                    onStatusSelected = onStatusSelected
                 )
             }
+        }
+
+        if (hasSeveralRiders) {
+            Spacer(modifier = Modifier.height(10.dp))
+            RiderPaymentChips(
+                shares = group.passengerShares,
+                currencySymbol = currencySymbol,
+                onStatusSelected = onRiderStatusSelected
+            )
+        }
+    }
+}
+
+/** One status menu per rider, so a single friend can be waived while the others still pay. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun RiderPaymentChips(
+    shares: List<Trip>,
+    currencySymbol: String,
+    onStatusSelected: (Trip, PaymentStatus) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        shares.forEach { share ->
+            val fare = "${share.riderName} (${formatMoney(currencySymbol, share.calculatedFare)})"
+            ZaikiPaymentStatusChip(
+                status = share.paymentStatus,
+                onStatusSelected = { onStatusSelected(share, it) },
+                text = if (share.paymentStatus == PaymentStatus.UNPAID) {
+                    fare
+                } else {
+                    "$fare · ${share.paymentStatus.label}"
+                }
+            )
+        }
+    }
+}
+
+/** Passenger count, trip type and repeat schedule. Wraps instead of squeezing the trip's name. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun GroupedTripTags(group: GroupedTrip, modifier: Modifier = Modifier) {
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        ZaikiTagPill(
+            text = "${group.passengerCount} Pax",
+            category = ZaikiTagCategory.PERSONAL
+        )
+        ZaikiTagPill(
+            text = if (group.isAutoTracked) "GPS" else if (group.isShortTrip) "Short" else "Long",
+            category = if (group.isAutoTracked) {
+                ZaikiTagCategory.PERSONAL
+            } else if (group.isShortTrip) {
+                ZaikiTagCategory.WEB
+            } else {
+                ZaikiTagCategory.SYSTEM
+            }
+        )
+        group.recurrenceSummaryLabel?.let { label ->
+            ZaikiTagPill(text = label, category = ZaikiTagCategory.WEB)
         }
     }
 }
@@ -1633,13 +1765,10 @@ private fun DriveLogDashboardCard(
                         onClick = onReopen
                     )
                 }
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.size(28.dp)
-                ) {
+                IconButton(onClick = onDelete) {
                     Icon(
                         imageVector = Icons.Default.Delete,
-                        contentDescription = "Delete Log",
+                        contentDescription = "Delete drive",
                         tint = colors.textMuted,
                         modifier = Modifier.size(18.dp)
                     )
@@ -1671,16 +1800,17 @@ fun DashboardTimeFilterPill(
         ) {
             DashboardTimeFilter.entries.forEach { filter ->
                 val isSelected = filter == selectedFilter
-                val bg = if (isSelected) colors.highlight else Color.Transparent
+                val bg = if (isSelected) colors.highlightFill else Color.Transparent
                 val textColor = if (isSelected) Color.White else colors.textMuted
                 val fontW = if (isSelected) FontWeight.Bold else FontWeight.Medium
 
                 Box(
                     modifier = Modifier
-                        .zaikiSquishClickable(onClick = { onFilterSelected(filter) })
+                        .zaikiSquishClickable(role = Role.Tab, onClick = { onFilterSelected(filter) })
+                        .semantics { selected = isSelected }
                         .clip(ZaikiRadii.Pill)
                         .background(bg)
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(

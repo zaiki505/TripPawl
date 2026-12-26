@@ -3,6 +3,7 @@ package com.zaiki.trippawl.data.repository
 import com.zaiki.trippawl.data.local.dao.TripDao
 import com.zaiki.trippawl.data.local.entity.TripEntity
 import com.zaiki.trippawl.domain.model.DashboardMetrics
+import com.zaiki.trippawl.domain.model.PaymentStatus
 import com.zaiki.trippawl.domain.model.RecurrenceUnit
 import com.zaiki.trippawl.domain.model.Trip
 import com.zaiki.trippawl.domain.model.computeNextOccurrenceMillis
@@ -12,6 +13,8 @@ import kotlinx.coroutines.flow.map
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+
+private const val MAX_IDS_PER_UPDATE = 900
 
 /**
  * Concrete implementation of [TripRepository] backed by Room's [TripDao].
@@ -60,38 +63,34 @@ class TripRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun toggleTripPaymentStatus(tripId: Long, isPaid: Boolean) {
-        val settledDate = if (isPaid) System.currentTimeMillis() else null
-        tripDao.updateTripPaymentStatus(tripId = tripId, isPaid = isPaid, settledDate = settledDate)
-    }
-
-    override suspend fun toggleGroupPaymentStatus(tripGroupId: String, isPaid: Boolean) {
-        if (tripGroupId.isBlank()) return
-        val settledDate = if (isPaid) System.currentTimeMillis() else null
-        tripDao.updateGroupPaymentStatus(
-            tripGroupId = tripGroupId,
-            isPaid = isPaid,
-            settledDate = settledDate
+    override suspend fun setPaymentStatus(tripIds: List<Long>, status: PaymentStatus) {
+        writePaymentStatus(
+            tripIds = tripIds,
+            isPaid = status != PaymentStatus.UNPAID,
+            isWaived = status == PaymentStatus.WAIVED,
+            settledDate = if (status == PaymentStatus.UNPAID) null else System.currentTimeMillis()
         )
     }
 
-    override suspend fun setTripWaived(tripId: Long, isWaived: Boolean) {
-        val settledDate = if (isWaived) System.currentTimeMillis() else null
-        tripDao.updateTripWaivedStatus(tripId = tripId, isWaived = isWaived, settledDate = settledDate)
+    override suspend fun restorePaymentStatus(previous: List<Trip>) {
+        previous
+            .groupBy { Triple(it.isPaid, it.isWaived, it.settledDate) }
+            .forEach { (status, shares) ->
+                val (isPaid, isWaived, settledDate) = status
+                writePaymentStatus(shares.map { it.id }, isPaid, isWaived, settledDate)
+            }
     }
 
-    override suspend fun setGroupWaived(tripGroupId: String, isWaived: Boolean): Int {
-        if (tripGroupId.isBlank()) return 0
-        return if (isWaived) {
-            tripDao.waiveUnpaidSharesInGroup(tripGroupId, System.currentTimeMillis())
-        } else {
-            tripDao.unwaiveSharesInGroup(tripGroupId)
+    private suspend fun writePaymentStatus(
+        tripIds: List<Long>,
+        isPaid: Boolean,
+        isWaived: Boolean,
+        settledDate: Long?
+    ) {
+        // Older Android versions allow at most 999 values in one SQL statement.
+        tripIds.chunked(MAX_IDS_PER_UPDATE).forEach { ids ->
+            tripDao.updatePaymentStatus(ids, isPaid, isWaived, settledDate)
         }
-    }
-
-    override suspend fun settleAllUnpaidTripsForRider(riderId: Long): Int {
-        val now = System.currentTimeMillis()
-        return tripDao.settleAllUnpaidTripsForRider(riderId = riderId, settledDate = now)
     }
 
     override suspend fun processDueRecurringTrips(nowMillis: Long): Int {
@@ -154,7 +153,9 @@ class TripRepositoryImpl @Inject constructor(
                         tripGroupId = newGroupId,
                         tripDate = currentOccurrenceMillis,
                         arrivalDate = durationDelta?.let { currentOccurrenceMillis + it },
+                        // Waiving or paying one ride does not settle the ones after it.
                         isPaid = false,
+                        isWaived = false,
                         settledDate = null,
                         isRecurring = !isNextPastEnd,
                         recurrenceInterval = interval,

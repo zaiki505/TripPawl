@@ -25,6 +25,10 @@ class SettingsRepositoryImpl @Inject constructor(
         settingsDataStore.setDarkTheme(isDark)
     }
 
+    override suspend fun setGlassFrost(frost: Float) {
+        settingsDataStore.setGlassFrost(frost)
+    }
+
     override suspend fun resetToDefaults() {
         settingsDataStore.resetToDefaults()
     }

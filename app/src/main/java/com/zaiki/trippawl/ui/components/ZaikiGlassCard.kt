@@ -19,27 +19,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.zaiki.trippawl.ui.glass.GlassMaterials
+import com.zaiki.trippawl.ui.glass.liquidGlass
+import com.zaiki.trippawl.ui.glass.outerShadow
 import com.zaiki.trippawl.ui.theme.ZaikiDimens
 import com.zaiki.trippawl.ui.theme.ZaikiRadii
 import com.zaiki.trippawl.ui.theme.ZaikiThemeTokens
 
 /**
- * Zaiki Design System — True Multi-Layer Glassmorphic Bento Card (`.bento-card` / `.bento-card-main`)
+ * Zaiki Design System — Liquid Glass Bento Card (`.bento-card` / `.bento-card-main`)
  * Source: zaiki-design-system/project/tokens/surfaces.css & components.css
  *
  * Layered construction:
  * 1. Soft elevation shadow (`--shadow-card` / `--shadow-accent-soft`)
- * 2. Translucent frosted glass base (`glassFill`)
- * 3. Top-to-bottom specular glass sheen (`glassSheenTop` -> `glassSheenBottom`)
- * 4. Optional top-right purple radial spotlight (`radial-gradient(circle at 80% 20%, rgba(167,84,255,0.14), transparent)`)
- * 5. 1dp directional glass rim border (brighter top-left edge, subtle bottom-right edge)
+ * 2. A tint over the aurora, as strong as the user's clear-to-frosted preference
+ * 3. Optional top-right purple radial spotlight (`radial-gradient(circle at 80% 20%, rgba(167,84,255,0.14), transparent)`)
+ * 4. Directional glass rim (brighter top-left edge, subtle bottom-right edge)
  */
 @Composable
 fun ZaikiBentoCard(
@@ -53,26 +54,10 @@ fun ZaikiBentoCard(
 ) {
     val colors = ZaikiThemeTokens.colors
 
-    val borderBrush = when {
-        accentBorderColor != null -> Brush.linearGradient(
-            colors = listOf(
-                accentBorderColor.copy(alpha = 0.65f),
-                accentBorderColor.copy(alpha = 0.22f)
-            )
-        )
-        isMainAccent -> Brush.linearGradient(
-            colors = listOf(
-                colors.highlight.copy(alpha = 0.55f),
-                colors.borderAccent,
-                colors.glassBorderBottom
-            )
-        )
-        else -> Brush.linearGradient(
-            colors = listOf(
-                colors.glassBorderTop,
-                colors.glassBorderBottom
-            )
-        )
+    val rimAccent = when {
+        accentBorderColor != null -> accentBorderColor
+        isMainAccent -> colors.highlight
+        else -> Color.Unspecified
     }
 
     val clickModifier = when {
@@ -85,55 +70,56 @@ fun ZaikiBentoCard(
 
     val highlightColor = colors.highlight
     val isDark = colors.isDark
-    val glassFill = colors.glassFill
-    val sheenTop = colors.glassSheenTop
-    val sheenBottom = colors.glassSheenBottom
 
     Box(
-        modifier = modifier
-            .then(clickModifier)
-            .shadow(
-                elevation = if (isDark) 12.dp else 5.dp,
-                shape = ZaikiRadii.Card,
-                ambientColor = Color.Black,
-                spotColor = if (isMainAccent) highlightColor.copy(alpha = 0.45f) else Color.Black
-            )
-            .clip(ZaikiRadii.Card)
-            .drawBehind {
-                // Layer 1: Translucent dark/light glass base
-                drawRect(color = glassFill)
-
-                // Layer 2: Specular top-to-bottom glass reflection sheen
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(sheenTop, sheenBottom)
-                    )
-                )
-
-                // Layer 3: .bento-card-main radial purple glow at 80% 20%
-                if (isMainAccent && size.width > 0f && size.height > 0f) {
-                    val radius = (size.maxDimension * 0.75f).coerceAtLeast(1f)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                highlightColor.copy(alpha = if (isDark) 0.20f else 0.10f),
-                                Color.Transparent
-                            ),
-                            center = Offset(size.width * 0.82f, size.height * 0.18f),
-                            radius = radius
-                        ),
-                        radius = radius,
-                        center = Offset(size.width * 0.82f, size.height * 0.18f)
-                    )
-                }
-            }
-            .border(width = 1.dp, brush = borderBrush, shape = ZaikiRadii.Card)
-            .padding(contentPadding)
+        modifier = modifier.then(clickModifier),
+        propagateMinConstraints = true
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            content = content
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .outerShadow(
+                    elevation = if (isDark) 12.dp else 5.dp,
+                    shape = ZaikiRadii.Card,
+                    ambientColor = Color.Black,
+                    spotColor = if (isMainAccent) highlightColor.copy(alpha = 0.45f) else Color.Black
+                )
         )
+        Box(
+            modifier = Modifier
+                .liquidGlass(
+                    backdrop = null,
+                    shape = ZaikiRadii.Card,
+                    material = if (isDark) GlassMaterials.Card else GlassMaterials.CardLight,
+                    tint = colors.glassFill,
+                    accent = rimAccent
+                )
+                .clip(ZaikiRadii.Card)
+                .drawBehind {
+                    // .bento-card-main radial purple glow at 80% 20%
+                    if (isMainAccent && size.width > 0f && size.height > 0f) {
+                        val radius = (size.maxDimension * 0.75f).coerceAtLeast(1f)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    highlightColor.copy(alpha = if (isDark) 0.20f else 0.10f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.82f, size.height * 0.18f),
+                                radius = radius
+                            ),
+                            radius = radius,
+                            center = Offset(size.width * 0.82f, size.height * 0.18f)
+                        )
+                    }
+                }
+                .padding(contentPadding)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                content = content
+            )
+        }
     }
 }
 
@@ -176,7 +162,7 @@ fun ZaikiDetailPanel(
             Text(
                 text = title.uppercase(),
                 style = MaterialTheme.typography.labelMedium,
-                color = colors.highlight,
+                color = colors.highlightText,
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(10.dp))
@@ -206,7 +192,7 @@ fun ZaikiSectionHeader(
             Text(
                 text = kicker.uppercase(),
                 style = MaterialTheme.typography.labelMedium,
-                color = colors.highlight,
+                color = colors.highlightText,
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(3.dp))

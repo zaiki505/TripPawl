@@ -5,8 +5,10 @@ import androidx.lifecycle.viewModelScope
 import com.zaiki.trippawl.data.local.dao.DriveLogDao
 import com.zaiki.trippawl.data.local.entity.DriveLogEntity
 import com.zaiki.trippawl.domain.model.DashboardMetrics
+import com.zaiki.trippawl.domain.model.countLabel
 import com.zaiki.trippawl.domain.model.FareCalculationResult
 import com.zaiki.trippawl.domain.model.GroupedTrip
+import com.zaiki.trippawl.domain.model.PaymentStatus
 import com.zaiki.trippawl.domain.model.PricingSettings
 import com.zaiki.trippawl.domain.model.Rider
 import com.zaiki.trippawl.domain.model.Trip
@@ -15,8 +17,11 @@ import com.zaiki.trippawl.domain.repository.RiderRepository
 import com.zaiki.trippawl.domain.repository.SettingsRepository
 import com.zaiki.trippawl.domain.repository.TripRepository
 import com.zaiki.trippawl.domain.usecase.CalculateTripFareUseCase
+import com.zaiki.trippawl.domain.usecase.ChangePaymentStatusUseCase
+import com.zaiki.trippawl.domain.usecase.PaymentChange
 import com.zaiki.trippawl.tracking.DriveTrackingManager
 import com.zaiki.trippawl.tracking.DriveTrackingState
+import com.zaiki.trippawl.ui.components.StatusMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -47,7 +52,7 @@ data class DashboardUiState(
     val settings: PricingSettings = PricingSettings(),
     val driveState: DriveTrackingState = DriveTrackingState(),
     val liveDriveFare: FareCalculationResult = FareCalculationResult(),
-    val statusBannerMessage: String? = null,
+    val statusBannerMessage: StatusMessage? = null,
     val isLoading: Boolean = true
 )
 
@@ -57,12 +62,13 @@ class DashboardViewModel @Inject constructor(
     private val riderRepository: RiderRepository,
     private val settingsRepository: SettingsRepository,
     private val calculateTripFareUseCase: CalculateTripFareUseCase,
+    private val changePaymentStatusUseCase: ChangePaymentStatusUseCase,
     private val driveTrackingManager: DriveTrackingManager,
     private val driveLogDao: DriveLogDao
 ) : ViewModel() {
 
     private val selectedTimeFilterFlow = MutableStateFlow(DashboardTimeFilter.MONTH)
-    private val statusBannerFlow = MutableStateFlow<String?>(null)
+    private val statusBannerFlow = MutableStateFlow<StatusMessage?>(null)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val metricsWithFilterFlow = selectedTimeFilterFlow.flatMapLatest { filter ->
@@ -81,7 +87,7 @@ class DashboardViewModel @Inject constructor(
             driveTrackingManager.ensureSpeedThresholdMonitorRunning()
             val spawned = tripRepository.processDueRecurringTrips()
             if (spawned > 0) {
-                statusBannerFlow.value = "Auto-logged $spawned due recurring trip(s)."
+                statusBannerFlow.value = StatusMessage("Logged ${countLabel(spawned, "repeating trip")} that came due.")
             }
             driveTrackingManager.checkAndPostAutomaticDriverCollectionReminder()
         }
@@ -143,11 +149,13 @@ class DashboardViewModel @Inject constructor(
     fun sendUnpaidTripsAlert() {
         viewModelScope.launch {
             val count = driveTrackingManager.sendUnpaidTripsNotificationAlert()
-            statusBannerFlow.value = if (count > 0) {
-                "Driver reminder notification sent ($count unpaid trip(s) still to collect)."
-            } else {
-                "All payments have been collected!"
-            }
+            statusBannerFlow.value = StatusMessage(
+                if (count > 0) {
+                    "Reminder sent (${countLabel(count, "unpaid trip")} still to collect)."
+                } else {
+                    "All payments have been collected!"
+                }
+            )
         }
     }
 
@@ -221,50 +229,30 @@ class DashboardViewModel @Inject constructor(
         )
     }
 
+    fun postponeCompletedDrive() {
+        driveTrackingManager.postponeCompletedDriveSummary()
+    }
+
     fun dismissCompletedDrive() {
         driveTrackingManager.dismissCompletedDriveSummary()
     }
 
-    /**
-     * Quick single-tap action on the Dashboard to mark a grouped trip as paid (or toggle status).
-     */
-    fun toggleGroupedTripPayment(group: GroupedTrip) {
-        viewModelScope.launch {
-            val targetPaidState = !group.isAllPaid
-            val firstGroupId = group.passengerShares.firstOrNull()?.tripGroupId.orEmpty()
-            if (firstGroupId.isNotBlank()) {
-                tripRepository.toggleGroupPaymentStatus(firstGroupId, targetPaidState)
-            } else {
-                group.passengerShares.forEach { share ->
-                    tripRepository.toggleTripPaymentStatus(share.id, targetPaidState)
-                }
-            }
-        }
+    /** Applies to every rider who still owes, so fares that were already collected stay collected. */
+    fun setGroupPaymentStatus(group: GroupedTrip, status: PaymentStatus) =
+        changePaymentStatus { changePaymentStatusUseCase.forGroup(group, status) }
+
+    fun setSharePaymentStatus(share: Trip, status: PaymentStatus) =
+        changePaymentStatus { changePaymentStatusUseCase.forShare(share, status) }
+
+    fun undoPaymentChange(change: PaymentChange) {
+        statusBannerFlow.value = null
+        viewModelScope.launch { changePaymentStatusUseCase.undo(change) }
     }
 
-    /**
-     * Quick action to waive or un-waive a single passenger share.
-     */
-    fun toggleSinglePassengerWaived(share: Trip) {
+    /** Does nothing when the fare already had that status. */
+    private fun changePaymentStatus(change: suspend () -> PaymentChange?) {
         viewModelScope.launch {
-            tripRepository.setTripWaived(share.id, !share.isWaived)
-        }
-    }
-
-    /**
-     * Quick action to waive or un-waive an entire grouped trip.
-     */
-    fun toggleGroupedTripWaived(group: GroupedTrip) {
-        viewModelScope.launch {
-            val targetWaived = !group.isAllWaived
-            val firstGroupId = group.passengerShares.firstOrNull()?.tripGroupId.orEmpty()
-            if (firstGroupId.isNotBlank()) {
-                tripRepository.setGroupWaived(firstGroupId, targetWaived)
-            } else {
-                group.passengerShares.forEach { share ->
-                    tripRepository.setTripWaived(share.id, targetWaived)
-                }
-            }
+            change()?.let { statusBannerFlow.value = StatusMessage(it.message, undo = it) }
         }
     }
 

@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.zaiki.trippawl.domain.model.countLabel
 import com.zaiki.trippawl.ui.theme.ZaikiPalette
 import com.zaiki.trippawl.ui.theme.ZaikiThemeTokens
 import kotlinx.coroutines.delay
@@ -155,7 +156,7 @@ fun CyberCatMascot(
         CyberCatMood.ANNOYED -> "Stop poking the co-pilot..."
         CyberCatMood.REACT -> "Did fuel prices change?!"
         CyberCatMood.NEUTRAL -> if (unpaidTripCount > 0) {
-            "Pawl says: $unpaidTripCount unpaid trip(s) waiting · tap me!"
+            "Pawl says: ${countLabel(unpaidTripCount, "unpaid trip")} waiting · tap me!"
         } else {
             "Pawl says: All riders settled up! Meow!"
         }

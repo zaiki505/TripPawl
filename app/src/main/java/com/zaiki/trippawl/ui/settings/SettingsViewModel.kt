@@ -14,6 +14,7 @@ import com.zaiki.trippawl.data.backup.RestoreMode
 import com.zaiki.trippawl.data.update.AppUpdateInfo
 import com.zaiki.trippawl.data.update.AppUpdateManager
 import com.zaiki.trippawl.domain.model.FuelEfficiencyUnit
+import com.zaiki.trippawl.domain.model.countLabel
 import com.zaiki.trippawl.domain.model.MaintenanceMarkupMode
 import com.zaiki.trippawl.domain.model.PricingSettings
 import com.zaiki.trippawl.domain.model.UnpaidReminderInterval
@@ -64,6 +65,7 @@ data class SettingsFormUiState(
     val unpaidReminderEnabled: Boolean = true,
     val unpaidReminderInterval: UnpaidReminderInterval = UnpaidReminderInterval.DAYS_7,
     val isInitializedFromStore: Boolean = false,
+    val hasUnsavedChanges: Boolean = false,
     val statusMessage: String? = null,
     val isError: Boolean = false,
     // Backup & Restore (Local + Optional Google Drive)
@@ -82,7 +84,8 @@ data class SettingsFormUiState(
     // GitHub App Updates
     val updateInfo: AppUpdateInfo? = null,
     val isCheckingForUpdate: Boolean = false,
-    val updateCheckMessage: String? = null
+    val updateCheckMessage: String? = null,
+    val isUpdateCheckError: Boolean = false
 ) {
     /**
      * Converts the user's mileage input (`km/L` or `L/100km`) into `km/L`.
@@ -165,7 +168,9 @@ class SettingsViewModel @Inject constructor(
             localEdits.value = synced
             synced
         } else {
-            form.copy(isDarkTheme = persisted.isDarkTheme)
+            val saved = persisted.toFormState(pairedDevices = emptyList(), scanStatus = null)
+            val shown = form.copy(isDarkTheme = persisted.isDarkTheme)
+            shown.copy(hasUnsavedChanges = comparableSettings(shown) != comparableSettings(saved))
         }
     }.stateIn(
         scope = viewModelScope,
@@ -196,7 +201,7 @@ class SettingsViewModel @Inject constructor(
             vehicleMileageInput = displayedMileage,
             maintenanceMarkupInput = target.maintenanceMarkup.toString(),
             maintenanceMarkupMode = target.maintenanceMarkupMode,
-            statusMessage = "Switched active car profile to '${target.name}'.",
+            statusMessage = "Now using '${target.name}'.",
             isError = false
         )
         localEdits.value = nextState
@@ -234,7 +239,7 @@ class SettingsViewModel @Inject constructor(
             vehicleMileageInput = displayedMileage,
             maintenanceMarkupInput = newProfile.maintenanceMarkup.toString(),
             maintenanceMarkupMode = newProfile.maintenanceMarkupMode,
-            statusMessage = "Added new car profile '${newProfile.name}'. Customize its telemetry below and tap Save Config.",
+            statusMessage = "Added '${newProfile.name}'. Fill in its details, then save.",
             isError = false
         )
         localEdits.value = nextState
@@ -263,7 +268,7 @@ class SettingsViewModel @Inject constructor(
             vehicleMileageInput = displayedMileage,
             maintenanceMarkupInput = fallback.maintenanceMarkup.toString(),
             maintenanceMarkupMode = fallback.maintenanceMarkupMode,
-            statusMessage = "Removed car profile. Active profile is now '${fallback.name}'.",
+            statusMessage = "Car removed. Now using '${fallback.name}'.",
             isError = false
         )
         localEdits.value = nextState
@@ -367,7 +372,7 @@ class SettingsViewModel @Inject constructor(
                             isBackupBusy = false,
                             localBackupFiles = files,
                             lastLocalBackupMillis = cfg.lastLocalBackupMillis,
-                            backupStatusMessage = "Saved local snapshot '${created.fileName}' (${created.ridersCount} riders, ${created.tripsCount} trips)!",
+                            backupStatusMessage = "Backup saved: ${countLabel(created.ridersCount, "rider")}, ${countLabel(created.tripsCount, "trip")}.",
                             isBackupStatusError = false
                         )
                     }
@@ -393,7 +398,7 @@ class SettingsViewModel @Inject constructor(
             result.fold(
                 onSuccess = { summary ->
                     reloadFormFromPersistedSettings(
-                        backupBanner = "Restored ${summary.ridersCount} rider(s) & ${summary.tripsCount} trip(s) from '${file.fileName}' (${mode.label})!",
+                        backupBanner = "Restored ${countLabel(summary.ridersCount, "rider")} & ${countLabel(summary.tripsCount, "trip")} from '${file.fileName}' (${mode.label})!",
                         isError = false
                     )
                 },
@@ -438,7 +443,7 @@ class SettingsViewModel @Inject constructor(
                             localBackupFiles = files,
                             lastLocalBackupMillis = cfg.lastLocalBackupMillis,
                             lastGoogleDriveBackupMillis = cfg.lastGoogleDriveBackupMillis,
-                            backupStatusMessage = "Backed up ${summary.ridersCount} rider(s) & ${summary.tripsCount} trip(s) to ${summary.sourceLabel}!",
+                            backupStatusMessage = "Backed up ${countLabel(summary.ridersCount, "rider")} & ${countLabel(summary.tripsCount, "trip")} to ${summary.sourceLabel}!",
                             isBackupStatusError = false
                         )
                     }
@@ -464,7 +469,7 @@ class SettingsViewModel @Inject constructor(
             result.fold(
                 onSuccess = { summary ->
                     reloadFormFromPersistedSettings(
-                        backupBanner = "Restored ${summary.ridersCount} rider(s) & ${summary.tripsCount} trip(s) from ${summary.sourceLabel} (${mode.label})!",
+                        backupBanner = "Restored ${countLabel(summary.ridersCount, "rider")} & ${countLabel(summary.tripsCount, "trip")} from ${summary.sourceLabel} (${mode.label})!",
                         isError = false
                     )
                 },
@@ -493,7 +498,7 @@ class SettingsViewModel @Inject constructor(
                         it.copy(
                             isBackupBusy = false,
                             lastGoogleDriveBackupMillis = cfg.lastGoogleDriveBackupMillis,
-                            backupStatusMessage = "Synced ${summary.ridersCount} rider(s) & ${summary.tripsCount} trip(s) to Google Drive Cloud!",
+                            backupStatusMessage = "Synced ${countLabel(summary.ridersCount, "rider")} & ${countLabel(summary.tripsCount, "trip")} to Google Drive Cloud!",
                             isBackupStatusError = false
                         )
                     }
@@ -520,7 +525,7 @@ class SettingsViewModel @Inject constructor(
             result.fold(
                 onSuccess = { summary ->
                     reloadFormFromPersistedSettings(
-                        backupBanner = "Restored ${summary.ridersCount} rider(s) & ${summary.tripsCount} trip(s) from Google Drive Cloud (${mode.label})!",
+                        backupBanner = "Restored ${countLabel(summary.ridersCount, "rider")} & ${countLabel(summary.tripsCount, "trip")} from Google Drive Cloud (${mode.label})!",
                         isError = false
                     )
                 },
@@ -728,12 +733,37 @@ class SettingsViewModel @Inject constructor(
         persistBluetoothTriggersOnly()
     }
 
+    /** Leaves the rest of the form alone, so half-finished edits elsewhere neither block this nor get saved. */
     private fun persistBluetoothTriggersOnly() {
-        val snapshot = localEdits.value
+        val form = localEdits.value
         viewModelScope.launch {
-            val currentSettings = buildPricingSettingsOrNull(snapshot) ?: return@launch
-            settingsRepository.updateSettings(currentSettings)
+            settingsRepository.updateSettings(
+                settingsRepository.settingsFlow.first().copy(
+                    triggerBluetoothAddresses = form.triggerBluetoothAddresses,
+                    triggerBluetoothNames = form.triggerBluetoothNames
+                )
+            )
         }
+    }
+
+    /**
+     * What saving [form] would store, or null when it holds an invalid number. Mileage is rounded
+     * because converting between km/L and L/100km does not survive a round trip exactly.
+     */
+    private fun comparableSettings(form: SettingsFormUiState): PricingSettings? =
+        buildPricingSettingsOrNull(form)?.let { settings ->
+            settings.copy(
+                vehicleMileageKmPerL = settings.vehicleMileageKmPerL.roundedMileage(),
+                savedVehicles = settings.savedVehicles.map {
+                    it.copy(vehicleMileageKmPerL = it.vehicleMileageKmPerL.roundedMileage())
+                }
+            )
+        }
+
+    private fun Double.roundedMileage(): Double = Math.round(this * 1000.0) / 1000.0
+
+    fun clearStatusMessage() {
+        localEdits.update { it.copy(statusMessage = null, isError = false) }
     }
 
     @SuppressLint("MissingPermission")
@@ -744,7 +774,7 @@ class SettingsViewModel @Inject constructor(
             if (adapter == null) {
                 emptyList<PairedBluetoothDeviceUi>() to "Bluetooth is not supported on this device."
             } else if (!adapter.isEnabled) {
-                emptyList<PairedBluetoothDeviceUi>() to "Bluetooth is currently turned off. Turn on Bluetooth or add a device name manually below."
+                emptyList<PairedBluetoothDeviceUi>() to "Bluetooth is off. Turn it on, or add your car by name below."
             } else {
                 val bonded = adapter.bondedDevices.orEmpty().map { device ->
                     val majorClass = runCatching { device.bluetoothClass?.majorDeviceClass }.getOrNull()
@@ -761,14 +791,14 @@ class SettingsViewModel @Inject constructor(
                         .thenBy { it.name.lowercase(Locale.US) }
                 )
                 val statusMsg = if (bonded.isEmpty()) {
-                    "No paired Bluetooth devices found in Android settings."
+                    "No paired devices found. Pair your car in Android settings first."
                 } else {
-                    "Found ${bonded.size} paired Bluetooth device(s)."
+                    if (bonded.size == 1) "Found 1 paired device." else "Found ${bonded.size} paired devices."
                 }
                 bonded to statusMsg
             }
         } catch (_: SecurityException) {
-            emptyList<PairedBluetoothDeviceUi>() to "Tap 'Scan Paired Devices' to grant Bluetooth permission and list your paired car stereos."
+            emptyList<PairedBluetoothDeviceUi>() to "Bluetooth permission is off. Tap 'Scan paired devices' to allow it, or turn on Nearby devices for TripPawl in Android settings."
         } catch (e: Exception) {
             emptyList<PairedBluetoothDeviceUi>() to null
         }
@@ -781,6 +811,12 @@ class SettingsViewModel @Inject constructor(
     fun onThemeToggle(isDark: Boolean) {
         viewModelScope.launch {
             settingsRepository.toggleDarkTheme(isDark)
+        }
+    }
+
+    fun onGlassFrostChange(frost: Float) {
+        viewModelScope.launch {
+            settingsRepository.setGlassFrost(frost)
         }
     }
 
@@ -843,7 +879,7 @@ class SettingsViewModel @Inject constructor(
             localEdits.update {
                 it.copy(
                     statusMessage = if (count > 0) {
-                        "Test reminder sent for $count unpaid trip group(s)."
+                        "Test reminder sent for ${countLabel(count, "unpaid trip")}."
                     } else {
                         "No unpaid trips to remind about (all trips settled)."
                     },
@@ -859,7 +895,7 @@ class SettingsViewModel @Inject constructor(
         if (newSettings == null) {
             localEdits.update {
                 it.copy(
-                    statusMessage = "Please enter valid numbers (Fuel efficiency must be > 0).",
+                    statusMessage = "Check the numbers you entered. None can be empty, and fuel consumption must be above 0.",
                     isError = true
                 )
             }
@@ -872,7 +908,7 @@ class SettingsViewModel @Inject constructor(
                 it.copy(
                     savedVehicles = newSettings.savedVehicles,
                     activeVehicleId = newSettings.activeVehicleId,
-                    statusMessage = "Vehicle telemetry & pricing rules saved.",
+                    statusMessage = "Settings saved.",
                     isError = false
                 )
             }
@@ -888,9 +924,10 @@ class SettingsViewModel @Inject constructor(
                 scanStatus = status
             )
             localEdits.value = defaults.copy(
-                statusMessage = "Restored default Vehicle & Pricing telemetry configuration.",
+                statusMessage = "Settings are back to their defaults.",
                 isError = false
             )
+            refreshLocalBackups()
         }
     }
 
@@ -931,7 +968,8 @@ class SettingsViewModel @Inject constructor(
     }
 
     private fun filterDecimal(raw: String): String {
-        val cleaned = raw.filter { it.isDigit() || it == '.' }
+        // Some keyboards only offer a comma as the decimal key.
+        val cleaned = raw.replace(',', '.').filter { it.isDigit() || it == '.' }
         val firstDot = cleaned.indexOf('.')
         return if (firstDot == -1) cleaned
         else cleaned.substring(0, firstDot + 1) + cleaned.substring(firstDot + 1).replace(".", "")
@@ -939,7 +977,7 @@ class SettingsViewModel @Inject constructor(
 
     fun checkForUpdates() {
         viewModelScope.launch {
-            localEdits.update { it.copy(isCheckingForUpdate = true, updateCheckMessage = "Checking GitHub Releases...") }
+            localEdits.update { it.copy(isCheckingForUpdate = true, updateCheckMessage = "Checking for updates...", isUpdateCheckError = false) }
             appUpdateManager.checkForUpdates().fold(
                 onSuccess = { info ->
                     val msg = if (info.isUpdateAvailable) {
@@ -953,7 +991,8 @@ class SettingsViewModel @Inject constructor(
                     localEdits.update {
                         it.copy(
                             isCheckingForUpdate = false,
-                            updateCheckMessage = "Could not check updates: ${err.localizedMessage ?: "Network error"}"
+                            updateCheckMessage = "Could not check for updates: ${err.localizedMessage ?: "network error"}",
+                            isUpdateCheckError = true
                         )
                     }
                 }

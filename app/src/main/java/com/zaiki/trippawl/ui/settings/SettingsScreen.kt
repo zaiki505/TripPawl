@@ -5,6 +5,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,15 +26,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,12 +47,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +72,7 @@ import com.zaiki.trippawl.domain.model.MaintenanceMarkupMode
 import com.zaiki.trippawl.domain.model.UnpaidReminderInterval
 import com.zaiki.trippawl.ui.components.ZaikiBackToTopButton
 import com.zaiki.trippawl.ui.components.ZaikiBentoCard
+import com.zaiki.trippawl.ui.components.ZaikiConfirmDialog
 import com.zaiki.trippawl.ui.components.ZaikiDetailPanel
 import com.zaiki.trippawl.ui.components.ZaikiFilterChip
 import com.zaiki.trippawl.ui.components.ZaikiFormField
@@ -72,19 +81,32 @@ import com.zaiki.trippawl.ui.components.ZaikiHairlineDivider
 import com.zaiki.trippawl.ui.components.ZaikiPrimaryButton
 import com.zaiki.trippawl.ui.components.ZaikiSecondaryButton
 import com.zaiki.trippawl.ui.components.ZaikiSectionHeader
+import com.zaiki.trippawl.ui.components.ZaikiStatusToast
+import com.zaiki.trippawl.ui.components.StatusMessage
 import com.zaiki.trippawl.ui.components.ZaikiTagCategory
 import com.zaiki.trippawl.ui.components.ZaikiTagPill
 import com.zaiki.trippawl.ui.components.ZaikiThemeToggleButton
 import com.zaiki.trippawl.ui.components.zaikiSquishClickable
 import com.zaiki.trippawl.ui.dashboard.formatDecimal
 import com.zaiki.trippawl.ui.dashboard.formatMoney
+import com.zaiki.trippawl.ui.glass.GlassContent
+import com.zaiki.trippawl.ui.glass.LocalAuroraBackdrop
+import com.zaiki.trippawl.ui.glass.LocalGlassAppearance
+import com.zaiki.trippawl.ui.glass.LocalScreenBackdrop
+import com.zaiki.trippawl.ui.glass.ZaikiGlassSlider
+import com.zaiki.trippawl.ui.glass.ZaikiGlassSwitch
+import com.zaiki.trippawl.ui.glass.glassDialogSurface
+import com.zaiki.trippawl.ui.glass.glassSource
+import com.zaiki.trippawl.ui.glass.plus
+import com.zaiki.trippawl.ui.glass.rememberGlassSource
 import com.zaiki.trippawl.ui.theme.ZaikiDimens
 import com.zaiki.trippawl.ui.theme.ZaikiRadii
 import com.zaiki.trippawl.ui.theme.ZaikiThemeTokens
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 /**
  * Settings / Configuration Screen
@@ -113,6 +135,7 @@ fun SettingsScreen(
 
     var isBluetoothPopupOpen by remember { mutableStateOf(false) }
     var isLocalVaultPopupOpen by remember { mutableStateOf(false) }
+    var pendingConfirmation by remember { mutableStateOf<SettingsConfirmation?>(null) }
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     val showBackToTop by remember {
@@ -122,6 +145,21 @@ fun SettingsScreen(
     }
     val dateFormat = remember { SimpleDateFormat("dd MMM yyyy · HH:mm", Locale.US) }
     val fileStampFormat = remember { SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US) }
+
+    // Replacing everything is the one restore that loses data, so only that mode asks first.
+    val confirmRestore: (String, () -> Unit) -> Unit = { source, restore ->
+        if (uiState.restoreMode == RestoreMode.REPLACE_ALL) {
+            pendingConfirmation = SettingsConfirmation(
+                title = "Replace everything?",
+                message = "All riders, trips and settings on this phone will be deleted and replaced with $source. " +
+                    "This cannot be undone.",
+                confirmLabel = "Replace all",
+                onConfirm = restore
+            )
+        } else {
+            restore()
+        }
+    }
 
     // 1. Local Device File Export Launcher (.json)
     val exportLocalDocumentLauncher = rememberLauncherForActivityResult(
@@ -137,7 +175,9 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            viewModel.restoreBackupFromDocumentUri(uri, sourceLabel = "Device File")
+            confirmRestore("the file you chose") {
+                viewModel.restoreBackupFromDocumentUri(uri, sourceLabel = "Device File")
+            }
         }
     }
 
@@ -155,7 +195,9 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            viewModel.restoreBackupFromDocumentUri(uri, sourceLabel = "Google Drive")
+            confirmRestore("the Google Drive file you chose") {
+                viewModel.restoreBackupFromDocumentUri(uri, sourceLabel = "Google Drive")
+            }
         }
     }
 
@@ -195,23 +237,27 @@ fun SettingsScreen(
         }
     }
 
-    val anyPopupOpen = isBluetoothPopupOpen || isLocalVaultPopupOpen
+    // The floating buttons sit above the list, so they bend it along with the aurora.
+    val listSource = rememberGlassSource()
+    val floatingBackdrop = LocalAuroraBackdrop.current + listSource
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (anyPopupOpen) Modifier.blur(20.dp) else Modifier)
+                .glassSource(listSource)
                 .imePadding(),
-            contentPadding = ZaikiDimens.screenPadding(),
+            contentPadding = ZaikiDimens.screenPadding(
+                bottom = ZaikiDimens.NavPillClearance + ZaikiDimens.FabClearance
+            ),
             verticalArrangement = Arrangement.spacedBy(ZaikiDimens.SectionGap)
         ) {
             // 1. Header
             item {
                 ZaikiSectionHeader(
-                    kicker = "VEHICLE TELEMETRY & PREFERENCES",
-                    title = "Telemetry & Config",
+                    kicker = "CAR, PRICING AND BACKUP",
+                    title = "Settings",
                     trailingContent = {
                         ZaikiThemeToggleButton(
                             isDark = uiState.isDarkTheme,
@@ -219,6 +265,11 @@ fun SettingsScreen(
                         )
                     }
                 )
+            }
+
+            // 1.5 Liquid Glass look, applied live while the slider moves
+            item {
+                GlassAppearanceCard(onFrostChangeFinished = viewModel::onGlassFrostChange)
             }
 
             // 2. Vehicle & Fuel Telemetry Config (with Multi-Car Profile support)
@@ -231,12 +282,12 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "1. VEHICLE & FUEL TELEMETRY CONFIG",
+                                text = "1. CARS AND FUEL",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = colors.highlight
+                                color = colors.highlightText
                             )
                             Text(
-                                text = "Manage multiple car profiles and switch between them anytime",
+                                text = "Trips use the car you select here",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textMuted
                             )
@@ -256,7 +307,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Saved Car Profiles",
+                            text = "Your cars",
                             style = MaterialTheme.typography.titleSmall,
                             color = colors.textPrimary,
                             fontWeight = FontWeight.Bold
@@ -264,16 +315,24 @@ fun SettingsScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (uiState.savedVehicles.size > 1) {
                                 ZaikiSecondaryButton(
-                                    text = "Remove Car",
-                                    onClick = viewModel::deleteActiveVehicleProfile,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    text = "Remove",
+                                    isDestructive = true,
+                                    onClick = {
+                                        pendingConfirmation = SettingsConfirmation(
+                                            title = "Remove ${uiState.vehicleNameInput.ifBlank { "this car" }}?",
+                                            message = "Its fuel and wear settings will be deleted. Trips you already logged stay.",
+                                            confirmLabel = "Remove car",
+                                            onConfirm = viewModel::deleteActiveVehicleProfile
+                                        )
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
                                 )
                             }
                             ZaikiSecondaryButton(
                                 text = "+ Add Car",
                                 isAccentTinted = true,
                                 onClick = viewModel::addNewVehicleProfile,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
                             )
                         }
                     }
@@ -308,7 +367,7 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         ZaikiFormField(
-                            label = "Car Profile Name",
+                            label = "Car name",
                             value = uiState.vehicleNameInput,
                             onValueChange = viewModel::onVehicleNameChange,
                             placeholder = "My Car",
@@ -400,20 +459,21 @@ fun SettingsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "COST PER KM = FUEL PRICE ÷ KM/L",
+                                    text = "FUEL COST",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = colors.highlight
+                                    color = colors.highlightText
                                 )
                                 Text(
-                                    text = "Effective efficiency: ${formatDecimal(uiState.effectiveMileageKmPerL)} km/L",
+                                    text = "At ${formatDecimal(uiState.effectiveMileageKmPerL)} km/L",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.textMuted
                                 )
                             }
+                            Spacer(modifier = Modifier.padding(start = 12.dp))
                             Text(
                                 text = "${formatMoney(currency, uiState.previewRatePerKm)}/km",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = colors.highlight,
+                                color = colors.highlightText,
                                 fontWeight = FontWeight.ExtraBold
                             )
                         }
@@ -425,14 +485,14 @@ fun SettingsScreen(
             item {
                 ZaikiBentoCard {
                     Text(
-                        text = "2. WEAR & TEAR FEE + TIER RULES",
+                        text = "2. WEAR FEE AND SHORT TRIPS",
                         style = MaterialTheme.typography.labelMedium,
-                        color = colors.highlight
+                        color = colors.highlightText
                     )
                     Spacer(modifier = Modifier.height(10.dp))
 
                     Text(
-                        text = "Maintenance & Wear Fee Mode (${uiState.vehicleNameInput.ifBlank { "Active Car" }})",
+                        text = "How to charge for wear (${uiState.vehicleNameInput.ifBlank { "current car" }})",
                         style = MaterialTheme.typography.titleSmall,
                         color = colors.textPrimary,
                         fontWeight = FontWeight.Bold
@@ -455,7 +515,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     ZaikiFormField(
-                        label = "Maintenance & Wear Fee (0 for none)",
+                        label = "Wear fee (0 for none)",
                         value = uiState.maintenanceMarkupInput,
                         onValueChange = viewModel::onMaintenanceMarkupChange,
                         placeholder = "0.10",
@@ -478,29 +538,25 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Enable Short-Trip Flat Tier",
+                                text = "Flat price for short trips",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = colors.textPrimary,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = if (uiState.enableShortTripTier) {
-                                    "Trips ≤ cutoff: every passenger pays flat $currency ${uiState.shortTripFlatRateInput.ifBlank { "3.00" }} for 1 trip"
+                                    "Up to ${uiState.shortTripCutoffInput.ifBlank { "0" }} km, each passenger pays $currency\u00A0${uiState.shortTripFlatRateInput.ifBlank { "0" }}"
                                 } else {
-                                    "All trips use pure Distance × Cost/KM formula"
+                                    "Every trip is priced by distance"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textMuted
                             )
                         }
                         Spacer(modifier = Modifier.padding(start = 8.dp))
-                        Switch(
+                        ZaikiGlassSwitch(
                             checked = uiState.enableShortTripTier,
-                            onCheckedChange = viewModel::onEnableShortTripTierChange,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = colors.highlight,
-                                checkedTrackColor = colors.accentWash
-                            )
+                            onCheckedChange = viewModel::onEnableShortTripTierChange
                         )
                     }
 
@@ -511,7 +567,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             ZaikiFormField(
-                                label = "Short-Trip Cutoff",
+                                label = "Up to",
                                 value = uiState.shortTripCutoffInput,
                                 onValueChange = viewModel::onCutoffChange,
                                 placeholder = "10.0",
@@ -520,7 +576,7 @@ fun SettingsScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             ZaikiFormField(
-                                label = "Flat / Passenger",
+                                label = "Each pays",
                                 value = uiState.shortTripFlatRateInput,
                                 onValueChange = viewModel::onFlatRateChange,
                                 placeholder = "3.00",
@@ -537,13 +593,13 @@ fun SettingsScreen(
             item {
                 ZaikiBentoCard {
                     Text(
-                        text = "3. AUTO-DRIVE DETECTION & TRIGGERS",
+                        text = "3. AUTO DRIVE",
                         style = MaterialTheme.typography.labelMedium,
-                        color = colors.highlight
+                        color = colors.highlightText
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Auto-Trigger Rule: Starts ONLY when connected to your set Bluetooth device AND vehicle speed exceeds the threshold below.",
+                        text = "Records a drive by itself, so you do not have to open the app.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textMuted
                     )
@@ -556,25 +612,21 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Car Bluetooth + Speed Auto-Trigger",
+                                text = "Start with car Bluetooth",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = colors.textPrimary,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Requires both Bluetooth connection & speed threshold to auto-start GPS logging",
+                                text = "Starts once your car is connected and you pass the speed below",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textMuted
                             )
                         }
                         Spacer(modifier = Modifier.padding(start = 8.dp))
-                        Switch(
+                        ZaikiGlassSwitch(
                             checked = uiState.autoDetectDriveBluetooth,
-                            onCheckedChange = viewModel::onAutoDetectBluetoothChange,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = colors.highlight,
-                                checkedTrackColor = colors.accentWash
-                            )
+                            onCheckedChange = viewModel::onAutoDetectBluetoothChange
                         )
                     }
 
@@ -599,25 +651,25 @@ fun SettingsScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "TRIGGER BLUETOOTH DEVICES",
+                                        text = "YOUR CAR'S BLUETOOTH",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = colors.highlight
+                                        color = colors.highlightText
                                     )
                                     Text(
                                         text = if (hasSelectedDevices) {
                                             "Selected: $selectedNamesPreview"
                                         } else {
-                                            "Default: Any Car / Audio Bluetooth device"
+                                            "Any audio device. Choose your car so earphones do not start a drive."
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = colors.textBody,
-                                        maxLines = 2,
+                                        maxLines = 3,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Spacer(modifier = Modifier.padding(start = 8.dp))
                                 ZaikiTagPill(
-                                    text = if (hasSelectedDevices) "$selectedCount SELECTED" else "ANY CAR AUDIO",
+                                    text = if (hasSelectedDevices) "$selectedCount CHOSEN" else "ANY AUDIO",
                                     category = if (hasSelectedDevices) ZaikiTagCategory.PERSONAL else ZaikiTagCategory.SYSTEM
                                 )
                             }
@@ -625,7 +677,7 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.height(10.dp))
 
                             ZaikiSecondaryButton(
-                                text = "Choose Bluetooth Devices ->",
+                                text = "Choose devices",
                                 isAccentTinted = true,
                                 onClick = {
                                     scanPairedBluetoothDevices()
@@ -640,12 +692,11 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     ZaikiFormField(
-                        label = "Auto-Start Speed Threshold",
+                        label = "Start above this speed",
                         value = uiState.speedThresholdInput,
                         onValueChange = viewModel::onSpeedThresholdChange,
                         placeholder = "15.0",
                         suffix = "km/h",
-                        helperText = "Starts tracking the moment Bluetooth is connected AND speed exceeds this value",
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                     )
                 }
@@ -661,12 +712,12 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "4. UNPAID TRIP NOTIFICATIONS",
+                                text = "4. PAYMENT REMINDERS",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = colors.highlight
+                                color = colors.highlightText
                             )
                             Text(
-                                text = "Automatic reminder schedule for uncollected carpool fares",
+                                text = "For fares you have not collected yet",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textMuted
                             )
@@ -686,31 +737,28 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Automatic Reminder Alert",
+                                text = "Remind me about unpaid trips",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = colors.textPrimary,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Send polite notification alert when any trips remain unpaid",
+                                text = "The reminder goes to you, not to your riders",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textMuted
                             )
                         }
-                        Switch(
+                        Spacer(modifier = Modifier.padding(start = 8.dp))
+                        ZaikiGlassSwitch(
                             checked = uiState.unpaidReminderEnabled,
-                            onCheckedChange = viewModel::onUnpaidReminderEnabledChange,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = colors.highlight,
-                                checkedTrackColor = colors.accentWash
-                            )
+                            onCheckedChange = viewModel::onUnpaidReminderEnabledChange
                         )
                     }
 
                     if (uiState.unpaidReminderEnabled) {
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = "Alert Frequency",
+                            text = "How often",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textMuted,
                             fontWeight = FontWeight.SemiBold
@@ -731,7 +779,7 @@ fun SettingsScreen(
 
                         Spacer(modifier = Modifier.height(12.dp))
                         ZaikiSecondaryButton(
-                            text = "Test Reminder Notification",
+                            text = "Send a test reminder",
                             isAccentTinted = true,
                             onClick = viewModel::onTestUnpaidReminderAlert,
                             modifier = Modifier.fillMaxWidth(),
@@ -751,9 +799,9 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "5. BACKUP & RESTORE",
+                                text = "5. BACKUP AND RESTORE",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = colors.highlight
+                                color = colors.highlightText
                             )
                             Text(
                                 text = if (uiState.lastLocalBackupMillis > 0L) {
@@ -787,18 +835,15 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Automatically save backup snapshots in the background",
+                                text = "Saves a copy on this phone in the background",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textMuted
                             )
                         }
-                        Switch(
+                        Spacer(modifier = Modifier.padding(start = 8.dp))
+                        ZaikiGlassSwitch(
                             checked = uiState.autoLocalBackupEnabled,
-                            onCheckedChange = viewModel::onToggleAutoLocalBackup,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = colors.highlight,
-                                checkedTrackColor = colors.accentWash
-                            )
+                            onCheckedChange = viewModel::onToggleAutoLocalBackup
                         )
                     }
 
@@ -835,7 +880,7 @@ fun SettingsScreen(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                         )
                         ZaikiSecondaryButton(
-                            text = "Restore / Files (${uiState.localBackupFiles.size})",
+                            text = "Restore (${uiState.localBackupFiles.size})",
                             isAccentTinted = true,
                             onClick = {
                                 viewModel.refreshLocalBackups()
@@ -873,13 +918,10 @@ fun SettingsScreen(
                                 color = colors.textMuted
                             )
                         }
-                        Switch(
+                        Spacer(modifier = Modifier.padding(start = 8.dp))
+                        ZaikiGlassSwitch(
                             checked = uiState.googleDriveEnabled,
-                            onCheckedChange = viewModel::onToggleGoogleDriveBackup,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = colors.highlight,
-                                checkedTrackColor = colors.accentWash
-                            )
+                            onCheckedChange = viewModel::onToggleGoogleDriveBackup
                         )
                     }
 
@@ -929,9 +971,9 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "6. APP VERSION & UPDATES",
+                                text = "6. APP VERSION",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = colors.highlight
+                                color = colors.highlightText
                             )
                             Text(
                                 text = "TripPawl v${BuildConfig.VERSION_NAME}",
@@ -941,14 +983,14 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Check GitHub releases for the latest app build & APK installer.",
+                                text = "New versions are published on GitHub.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textMuted
                             )
                         }
                         Spacer(modifier = Modifier.padding(start = 8.dp))
                         ZaikiSecondaryButton(
-                            text = if (uiState.isCheckingForUpdate) "Checking..." else "Check Updates",
+                            text = if (uiState.isCheckingForUpdate) "Checking..." else "Check",
                             onClick = viewModel::checkForUpdates,
                             isAccentTinted = true,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
@@ -959,7 +1001,7 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(8.dp))
                         ZaikiFormStatusBanner(
                             message = uiState.updateCheckMessage,
-                            isError = false
+                            isError = uiState.isUpdateCheckError
                         )
                     }
 
@@ -975,7 +1017,7 @@ fun SettingsScreen(
                                 .padding(12.dp)
                         ) {
                             Text(
-                                text = "New Release Available: ${update.releaseTitle}",
+                                text = "New version: ${update.releaseTitle}",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = colors.available,
                                 fontWeight = FontWeight.Bold
@@ -1011,38 +1053,28 @@ fun SettingsScreen(
                 }
             }
 
-            // 8. Save & Reset Actions
+            // 8. Reset. Saving has its own bar that appears whenever something was changed.
             item {
-                ZaikiBentoCard {
-                    ZaikiFormStatusBanner(
-                        message = uiState.statusMessage,
-                        isError = uiState.isError
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        ZaikiSecondaryButton(
-                            text = "Reset Defaults",
-                            onClick = viewModel::resetDefaults,
-                            modifier = Modifier.weight(1f)
+                ZaikiSecondaryButton(
+                    text = "Reset to defaults",
+                    isDestructive = true,
+                    onClick = {
+                        pendingConfirmation = SettingsConfirmation(
+                            title = "Reset all settings?",
+                            message = "Your cars, prices, Bluetooth devices and reminders go back to their defaults. " +
+                                "Trips and riders are not touched.",
+                            confirmLabel = "Reset",
+                            onConfirm = viewModel::resetDefaults
                         )
-                        ZaikiPrimaryButton(
-                            text = "Save Config ->",
-                            onClick = viewModel::saveSettings,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 
         // Back-to-Top Arrow Button when scrolled down
         ZaikiBackToTopButton(
-            visible = showBackToTop,
+            visible = showBackToTop && !uiState.hasUnsavedChanges,
             onClick = {
                 coroutineScope.launch {
                     listState.animateScrollToItem(0)
@@ -1050,47 +1082,197 @@ fun SettingsScreen(
             },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 24.dp, bottom = 84.dp)
+                .navigationBarsPadding()
+                .padding(end = 24.dp, bottom = 84.dp),
+            backdrop = floatingBackdrop
+        )
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = ZaikiDimens.ScreenHorizontal)
+                .padding(bottom = 84.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ZaikiStatusToast(
+                message = uiState.statusMessage?.takeIf { it.isNotBlank() }?.let { StatusMessage(it) },
+                onTimeout = viewModel::clearStatusMessage,
+                isError = uiState.isError
+            )
+            UnsavedChangesBar(
+                visible = uiState.hasUnsavedChanges,
+                onSave = viewModel::saveSettings
+            )
+        }
+    }
+
+    pendingConfirmation?.let { confirmation ->
+        ZaikiConfirmDialog(
+            title = confirmation.title,
+            message = confirmation.message,
+            confirmLabel = confirmation.confirmLabel,
+            onConfirm = {
+                pendingConfirmation = null
+                confirmation.onConfirm()
+            },
+            onDismiss = { pendingConfirmation = null }
         )
     }
 
     // Scrollable Pop-Up Dialog for Selecting Bluetooth Trigger Devices
     if (isBluetoothPopupOpen) {
-        BluetoothDevicesPickerPopup(
-            uiState = uiState,
-            onScanPaired = scanPairedBluetoothDevices,
-            onToggleDevice = viewModel::toggleBluetoothDevice,
-            onAddCustomName = viewModel::addCustomBluetoothDeviceName,
-            onRemoveCustomName = viewModel::removeCustomBluetoothDeviceName,
-            onClearSelection = viewModel::clearSelectedBluetoothDevices,
-            onDismiss = { isBluetoothPopupOpen = false }
-        )
+        GlassContent(screen = LocalScreenBackdrop.current) {
+            BluetoothDevicesPickerPopup(
+                uiState = uiState,
+                onScanPaired = scanPairedBluetoothDevices,
+                onToggleDevice = viewModel::toggleBluetoothDevice,
+                onAddCustomName = viewModel::addCustomBluetoothDeviceName,
+                onRemoveCustomName = viewModel::removeCustomBluetoothDeviceName,
+                onClearSelection = viewModel::clearSelectedBluetoothDevices,
+                onDismiss = { isBluetoothPopupOpen = false }
+            )
+        }
     }
 
     // Scrollable Pop-Up Dialog for Local Backup Snapshots Vault
     if (isLocalVaultPopupOpen) {
-        LocalBackupVaultPopup(
-            uiState = uiState,
-            onRestoreModeChange = viewModel::onRestoreModeChange,
-            onCreateSnapshot = viewModel::createLocalSnapshotNow,
-            onExportJsonFile = {
-                val defaultName = "trippawl_backup_${fileStampFormat.format(Date())}.json"
-                exportLocalDocumentLauncher.launch(defaultName)
-            },
-            onImportJsonFile = {
-                importLocalDocumentLauncher.launch(arrayOf("application/json", "*/*"))
-                isLocalVaultPopupOpen = false
-            },
-            onRestoreSnapshot = { file ->
-                viewModel.restoreFromLocalSnapshot(file)
-                isLocalVaultPopupOpen = false
-            },
-            onDeleteSnapshot = viewModel::deleteLocalSnapshot,
-            onDismiss = { isLocalVaultPopupOpen = false }
-        )
+        GlassContent(screen = LocalScreenBackdrop.current) {
+            LocalBackupVaultPopup(
+                uiState = uiState,
+                onRestoreModeChange = viewModel::onRestoreModeChange,
+                onCreateSnapshot = viewModel::createLocalSnapshotNow,
+                onExportJsonFile = {
+                    val defaultName = "trippawl_backup_${fileStampFormat.format(Date())}.json"
+                    exportLocalDocumentLauncher.launch(defaultName)
+                },
+                onImportJsonFile = {
+                    importLocalDocumentLauncher.launch(arrayOf("application/json", "*/*"))
+                    isLocalVaultPopupOpen = false
+                },
+                onRestoreSnapshot = { file ->
+                    isLocalVaultPopupOpen = false
+                    confirmRestore("the backup from ${dateFormat.format(Date(file.createdAtMillis))}") {
+                        viewModel.restoreFromLocalSnapshot(file)
+                    }
+                },
+                onDeleteSnapshot = { file ->
+                    isLocalVaultPopupOpen = false
+                    pendingConfirmation = SettingsConfirmation(
+                        title = "Delete this backup?",
+                        message = "The backup from ${dateFormat.format(Date(file.createdAtMillis))} will be gone for good.",
+                        confirmLabel = "Delete backup",
+                        onConfirm = { viewModel.deleteLocalSnapshot(file) }
+                    )
+                },
+                onDismiss = { isLocalVaultPopupOpen = false }
+            )
+        }
     }
 }
 
+private data class SettingsConfirmation(
+    val title: String,
+    val message: String,
+    val confirmLabel: String,
+    val onConfirm: () -> Unit
+)
+
+/** Stays on screen while the form differs from what is stored, wherever the list is scrolled. */
+@Composable
+private fun UnsavedChangesBar(visible: Boolean, onSave: () -> Unit) {
+    val colors = ZaikiThemeTokens.colors
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + slideInVertically { it / 2 },
+        exit = fadeOut() + slideOutVertically { it / 2 }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(elevation = 12.dp, shape = ZaikiRadii.Pill)
+                .clip(ZaikiRadii.Pill)
+                .background(colors.sheetBg)
+                .border(BorderStroke(1.dp, colors.borderAccent), ZaikiRadii.Pill)
+                .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Unsaved changes",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textPrimary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.padding(start = 8.dp))
+            ZaikiPrimaryButton(
+                text = "Save",
+                onClick = onSave,
+                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun GlassAppearanceCard(onFrostChangeFinished: (Float) -> Unit) {
+    val colors = ZaikiThemeTokens.colors
+    val appearance = LocalGlassAppearance.current
+    val percent = (appearance.frost * 100).roundToInt()
+
+    ZaikiBentoCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "LIQUID GLASS",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.highlightText
+                )
+                Text(
+                    text = "Choose how much shows through bars, cards and sheets",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted
+                )
+            }
+            Text(
+                text = "$percent%",
+                style = MaterialTheme.typography.titleSmall,
+                color = colors.textPrimary,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        ZaikiGlassSlider(
+            value = appearance.frost,
+            onValueChange = { appearance.frost = it },
+            onValueChangeFinished = { onFrostChangeFinished(appearance.frost) },
+            label = "Glass frosting",
+            valueDescription = "$percent percent frosted"
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Clear",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted
+            )
+            Text(
+                text = "Frosted",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LocalBackupVaultPopup(
     uiState: SettingsFormUiState,
@@ -1112,6 +1294,7 @@ private fun LocalBackupVaultPopup(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .padding(horizontal = 20.dp, vertical = 24.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -1124,18 +1307,8 @@ private fun LocalBackupVaultPopup(
                         ambientColor = Color.Black,
                         spotColor = Color.Black
                     )
-                    .clip(ZaikiRadii.Card)
-                    .background(colors.bgPage)
-                    .background(colors.sheetBg)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                colors.accentWash.copy(alpha = 0.55f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-                    .border(BorderStroke(1.5.dp, colors.borderAccent), ZaikiRadii.Card)
+                    .glassDialogSurface(ZaikiRadii.Card, accent = colors.highlight)
+                    .verticalScroll(rememberScrollState())
                     .padding(18.dp)
             ) {
                 Row(
@@ -1145,13 +1318,13 @@ private fun LocalBackupVaultPopup(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "RESTORE & MANAGE BACKUPS",
+                            text = "BACKUPS",
                             style = MaterialTheme.typography.labelSmall,
-                            color = colors.highlight
+                            color = colors.highlightText
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Saved Snapshots & Files",
+                            text = "Restore or export",
                             style = MaterialTheme.typography.titleLarge,
                             color = colors.textPrimary,
                             fontWeight = FontWeight.ExtraBold
@@ -1167,9 +1340,9 @@ private fun LocalBackupVaultPopup(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // Restore Mode Selector inside Vault Popup
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     RestoreMode.entries.forEach { mode ->
                         ZaikiFilterChip(
@@ -1180,6 +1353,13 @@ private fun LocalBackupVaultPopup(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = uiState.restoreMode.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (uiState.restoreMode == RestoreMode.REPLACE_ALL) colors.unavailable else colors.textMuted
+                )
+
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // Export / Import .JSON file actions
@@ -1188,13 +1368,13 @@ private fun LocalBackupVaultPopup(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ZaikiSecondaryButton(
-                        text = "Export .JSON",
+                        text = "Export file",
                         onClick = onExportJsonFile,
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                     )
                     ZaikiSecondaryButton(
-                        text = "Import .JSON",
+                        text = "Import file",
                         isAccentTinted = true,
                         onClick = onImportJsonFile,
                         modifier = Modifier.weight(1f),
@@ -1217,7 +1397,7 @@ private fun LocalBackupVaultPopup(
                     if (uiState.localBackupFiles.isEmpty()) {
                         item {
                             Text(
-                                text = "No local snapshots saved yet. Tap '+ New Snapshot' below to create one.",
+                                text = "No backups yet. Tap 'New backup' to make one.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textMuted,
                                 modifier = Modifier.padding(8.dp)
@@ -1243,7 +1423,7 @@ private fun LocalBackupVaultPopup(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = if (file.isAutoBackup) "Auto-Backup Snapshot" else file.fileName,
+                                        text = if (file.isAutoBackup) "Automatic backup" else "Manual backup",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = colors.textPrimary,
                                         fontWeight = FontWeight.Bold,
@@ -1275,6 +1455,7 @@ private fun LocalBackupVaultPopup(
                                     )
                                     ZaikiSecondaryButton(
                                         text = "Delete",
+                                        isDestructive = true,
                                         onClick = { onDeleteSnapshot(file) },
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
                                     )
@@ -1291,7 +1472,7 @@ private fun LocalBackupVaultPopup(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     ZaikiSecondaryButton(
-                        text = "+ New Snapshot",
+                        text = "New backup",
                         isAccentTinted = true,
                         onClick = onCreateSnapshot,
                         modifier = Modifier.weight(1f),
@@ -1337,6 +1518,7 @@ private fun BluetoothDevicesPickerPopup(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .padding(horizontal = 20.dp, vertical = 24.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -1349,18 +1531,8 @@ private fun BluetoothDevicesPickerPopup(
                         ambientColor = Color.Black,
                         spotColor = Color.Black
                     )
-                    .clip(ZaikiRadii.Card)
-                    .background(colors.bgPage)
-                    .background(colors.sheetBg)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                colors.accentWash.copy(alpha = 0.55f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-                    .border(BorderStroke(1.5.dp, colors.borderAccent), ZaikiRadii.Card)
+                    .glassDialogSurface(ZaikiRadii.Card, accent = colors.highlight)
+                    .verticalScroll(rememberScrollState())
                     .padding(18.dp)
             ) {
                 // Header
@@ -1371,12 +1543,12 @@ private fun BluetoothDevicesPickerPopup(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "CAR BLUETOOTH AUTO-TRIGGER",
+                            text = "AUTO DRIVE",
                             style = MaterialTheme.typography.labelSmall,
-                            color = colors.highlight
+                            color = colors.highlightText
                         )
                         Text(
-                            text = "Select Trigger Devices",
+                            text = "Your car's Bluetooth",
                             style = MaterialTheme.typography.titleLarge,
                             color = colors.textPrimary,
                             fontWeight = FontWeight.ExtraBold
@@ -1392,9 +1564,9 @@ private fun BluetoothDevicesPickerPopup(
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = if (hasSelectedDevices) {
-                        "Only checked Bluetooth devices below will automatically trigger drive recording."
+                        "Only the devices you tick can start a drive."
                     } else {
-                        "No specific device checked — any Car/Audio Bluetooth connection will trigger drive recording."
+                        "Nothing is ticked, so any audio device can start a drive."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textMuted
@@ -1408,7 +1580,7 @@ private fun BluetoothDevicesPickerPopup(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ZaikiSecondaryButton(
-                        text = "Scan Paired Devices",
+                        text = "Scan paired devices",
                         isAccentTinted = true,
                         onClick = onScanPaired,
                         modifier = Modifier.weight(1f),
@@ -1416,7 +1588,7 @@ private fun BluetoothDevicesPickerPopup(
                     )
                     if (hasSelectedDevices) {
                         ZaikiSecondaryButton(
-                            text = "Any Car Audio",
+                            text = "Clear",
                             onClick = onClearSelection,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
                         )
@@ -1447,7 +1619,7 @@ private fun BluetoothDevicesPickerPopup(
                         item {
                             ZaikiDetailPanel {
                                 Text(
-                                    text = "No paired Bluetooth devices listed yet. Tap 'Scan Paired Devices' above or add your car Bluetooth name below.",
+                                    text = "No devices listed. Tap 'Scan paired devices', or add your car by name below.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.textMuted
                                 )
@@ -1475,7 +1647,7 @@ private fun BluetoothDevicesPickerPopup(
                         BluetoothDeviceCheckboxRow(
                             device = PairedBluetoothDeviceUi(
                                 name = customName,
-                                address = "Custom Device Name",
+                                address = "Added by name",
                                 isAudioCar = true
                             ),
                             selected = true,
@@ -1498,7 +1670,7 @@ private fun BluetoothDevicesPickerPopup(
                         label = "",
                         value = customBtDeviceInput,
                         onValueChange = { customBtDeviceInput = it },
-                        placeholder = "+ Add car Bluetooth name (e.g. Myvi BT)...",
+                        placeholder = "Add by name, e.g. Myvi BT",
                         modifier = Modifier.weight(1f)
                     )
                     ZaikiSecondaryButton(
@@ -1538,7 +1710,8 @@ private fun BluetoothDeviceCheckboxRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .zaikiSquishClickable(onClick = onToggle)
+            .zaikiSquishClickable(role = Role.Checkbox, onClick = onToggle)
+            .semantics { toggleableState = ToggleableState(selected) }
             .clip(ZaikiRadii.Panel)
             .background(bgColor)
             .border(BorderStroke(1.dp, borderColor), ZaikiRadii.Panel)
@@ -1562,7 +1735,7 @@ private fun BluetoothDeviceCheckboxRow(
                 )
                 if (device.isAudioCar) {
                     ZaikiTagPill(
-                        text = "CAR / AUDIO",
+                        text = "AUDIO",
                         category = ZaikiTagCategory.PERSONAL
                     )
                 }
@@ -1580,16 +1753,16 @@ private fun BluetoothDeviceCheckboxRow(
             modifier = Modifier
                 .size(22.dp)
                 .clip(ZaikiRadii.Button)
-                .background(if (selected) colors.highlight else Color.Transparent)
+                .background(if (selected) colors.highlightFill else Color.Transparent)
                 .border(
-                    BorderStroke(1.5.dp, if (selected) colors.highlight else colors.textMuted),
+                    BorderStroke(1.5.dp, if (selected) colors.highlightFill else colors.textMuted),
                     ZaikiRadii.Button
                 ),
             contentAlignment = Alignment.Center
         ) {
             if (selected) {
                 Text(
-                    text = "OK",
+                    text = "✓",
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White,
                     fontWeight = FontWeight.ExtraBold

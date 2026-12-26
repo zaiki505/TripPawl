@@ -26,6 +26,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,9 +48,22 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.zaiki.trippawl.domain.model.PaymentStatus
+import com.zaiki.trippawl.ui.glass.GlassBackdrop
+import com.zaiki.trippawl.ui.glass.GlassMaterials
+import com.zaiki.trippawl.ui.glass.ZaikiGlassDropdownMenu
+import com.zaiki.trippawl.ui.glass.glassEdge
+import com.zaiki.trippawl.ui.glass.liquidGlass
 import com.zaiki.trippawl.ui.theme.ZaikiPalette
 import com.zaiki.trippawl.ui.theme.ZaikiRadii
 import com.zaiki.trippawl.ui.theme.ZaikiThemeTokens
@@ -63,22 +81,20 @@ fun ZaikiPrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    isDestructive: Boolean = false,
     leadingIcon: (@Composable () -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
 ) {
     val colors = ZaikiThemeTokens.colors
-    val brush = if (enabled) {
-        Brush.linearGradient(
-            colors = listOf(colors.highlight, colors.accentDeep)
-        )
+    val fillAlpha = if (enabled) 1f else 0.38f
+    val gradient = if (isDestructive) {
+        listOf(colors.destructiveFill, colors.destructiveFill)
     } else {
-        Brush.linearGradient(
-            colors = listOf(
-                colors.highlight.copy(alpha = 0.38f),
-                colors.accentDeep.copy(alpha = 0.38f)
-            )
-        )
+        listOf(colors.highlightFill, ZaikiPalette.PrimaryButtonEnd)
     }
+    val brush = Brush.linearGradient(gradient.map { it.copy(alpha = fillAlpha) })
+    val glow = if (isDestructive) colors.destructiveFill else colors.highlight
+    val disabledTextColor = if (colors.isDark) Color.White.copy(alpha = 0.55f) else colors.textBody
 
     Box(
         modifier = modifier
@@ -86,18 +102,12 @@ fun ZaikiPrimaryButton(
             .shadow(
                 elevation = if (enabled) 12.dp else 0.dp,
                 shape = ZaikiRadii.Pill,
-                ambientColor = colors.highlight,
-                spotColor = colors.highlight
+                ambientColor = glow,
+                spotColor = glow
             )
             .clip(ZaikiRadii.Pill)
             .background(brush)
-            .border(
-                BorderStroke(
-                    1.dp,
-                    if (enabled) Color.White.copy(alpha = 0.24f) else Color.Transparent
-                ),
-                ZaikiRadii.Pill
-            )
+            .then(if (enabled) Modifier.glassEdge(ZaikiRadii.Pill, Color.White) else Modifier)
             .padding(contentPadding),
         contentAlignment = Alignment.Center
     ) {
@@ -112,7 +122,7 @@ fun ZaikiPrimaryButton(
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (enabled) Color.White else Color.White.copy(alpha = 0.55f),
+                color = if (enabled) Color.White else disabledTextColor,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -131,20 +141,33 @@ fun ZaikiSecondaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     isAccentTinted: Boolean = false,
+    isDestructive: Boolean = false,
     leadingIcon: (@Composable () -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
 ) {
     val colors = ZaikiThemeTokens.colors
-    val bg = if (isAccentTinted) colors.accentWash else colors.surfaceChip
-    val border = if (isAccentTinted) colors.borderAccent else colors.borderChip
-    val textColor = if (isAccentTinted) colors.highlight else colors.textPrimary
+    val bg = when {
+        isDestructive -> colors.unavailable.copy(alpha = 0.10f)
+        isAccentTinted -> colors.accentWash
+        else -> colors.surfaceChip
+    }
+    val rimAccent = when {
+        isDestructive -> colors.unavailable
+        isAccentTinted -> colors.highlight
+        else -> Color.Unspecified
+    }
+    val textColor = when {
+        isDestructive -> colors.unavailable
+        isAccentTinted -> colors.highlightText
+        else -> colors.textPrimary
+    }
 
     Box(
         modifier = modifier
             .zaikiSquishClickable(enabled = enabled, onClick = onClick)
             .clip(ZaikiRadii.Pill)
             .background(bg)
-            .border(BorderStroke(1.dp, border), ZaikiRadii.Pill)
+            .glassEdge(ZaikiRadii.Pill, rimAccent)
             .padding(contentPadding),
         contentAlignment = Alignment.Center
     ) {
@@ -181,10 +204,15 @@ fun ZaikiThemeToggleButton(
 
     Box(
         modifier = modifier
-            .zaikiSquishClickable(onClick = onToggle)
+            .zaikiSquishClickable(
+                onClickLabel = if (isDark) "Switch to light theme" else "Switch to dark theme",
+                onClick = onToggle
+            )
+            .semantics { contentDescription = if (isDark) "Dark theme" else "Light theme" }
             .shadow(elevation = 4.dp, shape = ZaikiRadii.Panel)
             .clip(ZaikiRadii.Panel)
             .background(bg)
+            .glassEdge(ZaikiRadii.Panel)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -258,66 +286,122 @@ fun ZaikiTagPill(
             style = MaterialTheme.typography.labelSmall,
             color = fg,
             fontWeight = FontWeight.Bold,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
 /**
- * Colored Payment Status Chip ("PAID" vs "UNPAID") with glowing status dot and optional
- * single-tap quick toggle action.
+ * Payment status that opens a menu with every status when tapped, so all of them can be found from
+ * the chip itself. [text] replaces the status word, for example with a rider's name and fare.
  */
 @Composable
 fun ZaikiPaymentStatusChip(
-    isPaid: Boolean,
-    isWaived: Boolean = false,
-    onClick: (() -> Unit)? = null,
+    status: PaymentStatus,
+    onStatusSelected: (PaymentStatus) -> Unit,
     modifier: Modifier = Modifier,
-    showQuickActionHint: Boolean = false
+    text: String = status.label.uppercase()
 ) {
-    val colors = ZaikiThemeTokens.colors
-    val statusColor = when {
-        isWaived -> colors.highlight
-        isPaid -> colors.available
-        else -> colors.unavailable
-    }
-    val bgColor = statusColor.copy(alpha = 0.14f)
-    val borderColor = statusColor.copy(alpha = 0.42f)
+    val statusColor = paymentStatusColor(status)
+    var isMenuOpen by remember { mutableStateOf(false) }
 
-    val clickMod = if (onClick != null) {
-        Modifier.zaikiSquishClickable(onClick = onClick)
-    } else {
-        Modifier
-    }
-
-    Row(
-        modifier = modifier
-            .then(clickMod)
-            .clip(ZaikiRadii.Pill)
-            .background(bgColor)
-            .border(BorderStroke(1.dp, borderColor), ZaikiRadii.Pill)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Box(
+    Box(modifier = modifier) {
+        Row(
             modifier = Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(statusColor)
-        )
-        Text(
-            text = when {
-                isWaived -> "WAIVED"
-                isPaid -> "PAID"
-                showQuickActionHint -> "PAY NOW"
-                else -> "UNPAID"
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = statusColor,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1
-        )
+                .zaikiSquishClickable(
+                    role = Role.DropdownList,
+                    onClickLabel = "Change payment status"
+                ) { isMenuOpen = true }
+                .clip(ZaikiRadii.Pill)
+                .background(statusColor.copy(alpha = 0.14f))
+                .border(BorderStroke(1.dp, statusColor.copy(alpha = 0.42f)), ZaikiRadii.Pill)
+                .padding(start = 10.dp, end = 5.dp, top = 7.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(statusColor)
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                color = statusColor,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Icon(
+                imageVector = Icons.Default.ArrowDropDown,
+                contentDescription = null,
+                tint = statusColor,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+
+        ZaikiGlassDropdownMenu(
+            expanded = isMenuOpen,
+            onDismissRequest = { isMenuOpen = false }
+        ) {
+            PaymentStatus.entries.forEach { option ->
+                PaymentStatusMenuItem(
+                    option = option,
+                    isSelected = option == status,
+                    onClick = {
+                        isMenuOpen = false
+                        if (option != status) onStatusSelected(option)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaymentStatusMenuItem(option: PaymentStatus, isSelected: Boolean, onClick: () -> Unit) {
+    val colors = ZaikiThemeTokens.colors
+    DropdownMenuItem(
+        text = {
+            Text(
+                text = option.label,
+                color = colors.textPrimary,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+            )
+        },
+        leadingIcon = {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(paymentStatusColor(option))
+            )
+        },
+        trailingIcon = {
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    tint = colors.highlightText,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        },
+        onClick = onClick,
+        modifier = Modifier.semantics { selected = isSelected }
+    )
+}
+
+@Composable
+private fun paymentStatusColor(status: PaymentStatus): Color {
+    val colors = ZaikiThemeTokens.colors
+    return when (status) {
+        PaymentStatus.UNPAID -> colors.unavailable
+        PaymentStatus.PAID -> colors.available
+        PaymentStatus.WAIVED -> colors.highlightText
     }
 }
 
@@ -334,31 +418,33 @@ fun ZaikiFilterChip(
 ) {
     val colors = ZaikiThemeTokens.colors
     val bg = if (selected) colors.accentWash else colors.surfaceChip
-    val border = if (selected) colors.borderAccent else colors.borderChip
-    val textColor = if (selected) colors.highlight else colors.textBody
+    val rimAccent = if (selected) colors.highlight else Color.Unspecified
+    val textColor = if (selected) colors.highlightText else colors.textBody
 
     Row(
         modifier = modifier
             .zaikiSquishClickable(onClick = onClick)
+            .semantics { this.selected = selected }
             .clip(ZaikiRadii.Pill)
             .background(bg)
-            .border(BorderStroke(1.dp, border), ZaikiRadii.Pill)
+            .glassEdge(ZaikiRadii.Pill, rimAccent)
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             color = textColor,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         if (badgeCount != null) {
             Box(
                 modifier = Modifier
                     .clip(ZaikiRadii.Pill)
-                    .background(if (selected) colors.highlight else colors.borderChip)
+                    .background(if (selected) colors.highlightFill else colors.borderChip)
                     .padding(horizontal = 6.dp, vertical = 1.dp)
             ) {
                 Text(
@@ -377,6 +463,9 @@ fun ZaikiFilterChip(
  * - Monospace bold label
  * - 10dp rounded input container
  * - Purple border & soft accent wash on focus
+ *
+ * @param keepsDraftWhileFocused for numbers that are recalculated from other fields. The field shows
+ * what was typed until it loses focus, so a recalculated value never rewrites half-typed digits.
  */
 @Composable
 fun ZaikiFormField(
@@ -387,6 +476,8 @@ fun ZaikiFormField(
     placeholder: String = "",
     suffix: String? = null,
     helperText: String? = null,
+    trailingContent: (@Composable () -> Unit)? = null,
+    keepsDraftWhileFocused: Boolean = false,
     singleLine: Boolean = true,
     enabled: Boolean = true,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
@@ -394,6 +485,8 @@ fun ZaikiFormField(
 ) {
     val colors = ZaikiThemeTokens.colors
     var isFocused by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf<String?>(null) }
+    val shownValue = draft ?: value
 
     val borderColor = if (isFocused) colors.highlight.copy(alpha = 0.65f) else colors.borderChip
     val bgColor = if (isFocused) {
@@ -416,8 +509,11 @@ fun ZaikiFormField(
         }
 
         BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
+            value = shownValue,
+            onValueChange = { typed ->
+                if (keepsDraftWhileFocused) draft = typed.filter { it.isDigit() || it == '.' || it == ',' }
+                onValueChange(typed)
+            },
             enabled = enabled,
             singleLine = singleLine,
             textStyle = MaterialTheme.typography.bodyLarge.copy(
@@ -428,7 +524,11 @@ fun ZaikiFormField(
             keyboardActions = keyboardActions,
             modifier = Modifier
                 .fillMaxWidth()
-                .onFocusChanged { isFocused = it.isFocused }
+                .onFocusChanged {
+                    isFocused = it.isFocused
+                    if (!it.isFocused) draft = null
+                }
+                .semantics { if (label.isBlank() && placeholder.isNotBlank()) contentDescription = placeholder }
                 .clip(ZaikiRadii.InputField)
                 .background(bgColor)
                 .border(
@@ -443,7 +543,7 @@ fun ZaikiFormField(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
-                        if (value.isEmpty() && placeholder.isNotEmpty()) {
+                        if (shownValue.isEmpty() && placeholder.isNotEmpty()) {
                             Text(
                                 text = placeholder,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -459,10 +559,11 @@ fun ZaikiFormField(
                         Text(
                             text = suffix,
                             style = MaterialTheme.typography.labelMedium,
-                            color = colors.highlight,
+                            color = colors.highlightText,
                             fontWeight = FontWeight.Bold
                         )
                     }
+                    trailingContent?.invoke()
                 }
             }
         )
@@ -488,23 +589,24 @@ fun ZaikiFormStatusBanner(
     modifier: Modifier = Modifier
 ) {
     val visible = !message.isNullOrBlank()
-    val bgColor = if (isError) Color(0x1FFF1744) else Color(0x1F00E676)
-    val borderColor = if (isError) Color(0x59FF1744) else Color(0x5900E676)
-    val textColor = if (isError) Color(0xFFFF6B81) else Color(0xFF34D399)
+    val colors = ZaikiThemeTokens.colors
+    val textColor = if (isError) colors.unavailable else colors.available
 
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn() + expandVertically(),
         exit = fadeOut() + shrinkVertically(),
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite }
     ) {
         Box(
             modifier = Modifier
                 .padding(top = 8.dp)
                 .fillMaxWidth()
                 .clip(ZaikiRadii.InputField)
-                .background(bgColor)
-                .border(BorderStroke(1.dp, borderColor), ZaikiRadii.InputField)
+                .background(textColor.copy(alpha = 0.12f))
+                .border(BorderStroke(1.dp, textColor.copy(alpha = 0.35f)), ZaikiRadii.InputField)
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Text(
@@ -518,21 +620,17 @@ fun ZaikiFormStatusBanner(
 }
 
 /**
- * Zaiki Circular Purple `+` Floating Action Button matching the reference screenshot:
- * - `58.dp` circle with vibrant purple fill (`#B05CFF` -> `#9D44F5`)
- * - `2.dp` lighter lavender inner rim (`#CA88FF`)
- * - Crisp white `+` icon (`24.dp`, rounded stroke)
+ * Zaiki Circular `+` Floating Action Button made of purple glass.
+ * - `52.dp` circle that bends the list in [backdrop] under a vibrant purple tint
+ * - Lighter lavender rim (`#CA88FF`) and a crisp white `+` icon
  * - Squishes on click (`uiPop`)
  */
 @Composable
 fun ZaikiCircularAddFab(
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    backdrop: GlassBackdrop? = null
 ) {
-    val fillBrush = Brush.linearGradient(
-        colors = listOf(Color(0xFFB35CFF), Color(0xFF9E44F7))
-    )
-
     Box(
         modifier = modifier
             .size(52.dp)
@@ -543,12 +641,17 @@ fun ZaikiCircularAddFab(
                 ambientColor = Color.Black,
                 spotColor = Color(0xFFA754FF)
             )
-            .clip(CircleShape)
-            .background(fillBrush)
-            .border(
-                BorderStroke(2.dp, Color(0xFFCA88FF)),
-                CircleShape
-            ),
+            .liquidGlass(
+                backdrop = backdrop,
+                shape = CircleShape,
+                material = GlassMaterials.FloatingAction,
+                tint = Color(0xFFA64FFA),
+                accent = Color(0xFFDDB0FF)
+            )
+            .semantics {
+                role = Role.Button
+                contentDescription = "Log a new trip"
+            },
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.size(20.dp)) {
@@ -579,7 +682,8 @@ fun ZaikiCircularAddFab(
 fun ZaikiBackToTopButton(
     visible: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    backdrop: GlassBackdrop? = null
 ) {
     val colors = ZaikiThemeTokens.colors
 
@@ -599,14 +703,17 @@ fun ZaikiBackToTopButton(
                     ambientColor = Color.Black,
                     spotColor = colors.highlight
                 )
-                .clip(CircleShape)
-                .background(colors.bgPage)
-                .background(colors.glassFillStrong)
-                .background(colors.accentWash)
-                .border(
-                    BorderStroke(1.5.dp, colors.highlight),
-                    CircleShape
-                ),
+                .liquidGlass(
+                    backdrop = backdrop,
+                    shape = CircleShape,
+                    material = GlassMaterials.FloatingControl,
+                    tint = colors.bgPage,
+                    accent = colors.highlight
+                )
+                .semantics {
+                    role = Role.Button
+                    contentDescription = "Back to top"
+                },
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.size(18.dp)) {

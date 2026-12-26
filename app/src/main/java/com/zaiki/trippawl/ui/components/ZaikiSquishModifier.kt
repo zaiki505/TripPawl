@@ -2,17 +2,24 @@ package com.zaiki.trippawl.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
 import kotlinx.coroutines.launch
 
 /**
@@ -71,9 +78,27 @@ fun rememberZaikiSquishController(): ZaikiSquishController {
     return remember { ZaikiSquishController() }
 }
 
-fun Modifier.zaikiSquishLayer(controller: ZaikiSquishController): Modifier = this.graphicsLayer {
-    scaleX = controller.scaleX.value
-    scaleY = controller.scaleY.value
+fun Modifier.zaikiSquishLayer(
+    controller: ZaikiSquishController,
+    pressScale: () -> Float = { 1f }
+): Modifier = this.graphicsLayer {
+    val press = pressScale()
+    scaleX = controller.scaleX.value * press
+    scaleY = controller.scaleY.value * press
+}
+
+/** Glass lifts toward the finger while held. Large surfaces use a smaller [liftedScale]. */
+@Composable
+private fun rememberPressLift(
+    interactionSource: MutableInteractionSource,
+    liftedScale: Float
+): State<Float> {
+    val isPressed by interactionSource.collectIsPressedAsState()
+    return animateFloatAsState(
+        targetValue = if (isPressed) liftedScale else 1f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+        label = "glassPressLift"
+    )
 }
 
 /**
@@ -81,18 +106,23 @@ fun Modifier.zaikiSquishLayer(controller: ZaikiSquishController): Modifier = thi
  */
 fun Modifier.zaikiSquishClickable(
     enabled: Boolean = true,
+    role: Role = Role.Button,
+    onClickLabel: String? = null,
     onClick: () -> Unit
 ): Modifier = composed {
     val scope = rememberCoroutineScope()
     val controller = rememberZaikiSquishController()
     val interactionSource = remember { MutableInteractionSource() }
+    val pressLift = rememberPressLift(interactionSource, liftedScale = 1.05f)
 
     this
-        .zaikiSquishLayer(controller)
+        .zaikiSquishLayer(controller) { pressLift.value }
         .clickable(
             interactionSource = interactionSource,
             indication = null,
-            enabled = enabled
+            enabled = enabled,
+            onClickLabel = onClickLabel,
+            role = role
         ) {
             scope.launch { controller.triggerSquish() }
             onClick()
@@ -111,16 +141,20 @@ fun Modifier.zaikiSquishCombinedClickable(
     val scope = rememberCoroutineScope()
     val controller = rememberZaikiSquishController()
     val interactionSource = remember { MutableInteractionSource() }
+    val pressLift = rememberPressLift(interactionSource, liftedScale = 1.015f)
 
     this
-        .zaikiSquishLayer(controller)
+        .zaikiSquishLayer(controller) { pressLift.value }
         .combinedClickable(
             interactionSource = interactionSource,
             indication = null,
             enabled = enabled,
-            onLongClick = {
-                scope.launch { controller.triggerSquish() }
-                onLongClick?.invoke()
+            role = Role.Button,
+            onLongClick = onLongClick?.let { longClick ->
+                {
+                    scope.launch { controller.triggerSquish() }
+                    longClick()
+                }
             },
             onClick = {
                 scope.launch { controller.triggerSquish() }

@@ -3,13 +3,18 @@ package com.zaiki.trippawl.ui.history
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zaiki.trippawl.domain.model.GroupedTrip
+import com.zaiki.trippawl.domain.model.countLabel
+import com.zaiki.trippawl.domain.model.PaymentStatus
 import com.zaiki.trippawl.domain.model.PricingSettings
 import com.zaiki.trippawl.domain.model.Trip
 import com.zaiki.trippawl.domain.model.TripFilter
 import com.zaiki.trippawl.domain.model.groupByTripSession
+import com.zaiki.trippawl.domain.usecase.ChangePaymentStatusUseCase
+import com.zaiki.trippawl.domain.usecase.PaymentChange
 import com.zaiki.trippawl.domain.repository.SettingsRepository
 import com.zaiki.trippawl.domain.repository.TripRepository
 import com.zaiki.trippawl.tracking.DriveTrackingManager
+import com.zaiki.trippawl.ui.components.StatusMessage
 import com.zaiki.trippawl.ui.dashboard.DashboardTimeFilter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,18 +46,17 @@ data class TripHistoryUiState(
     val timeFilter: DashboardTimeFilter = DashboardTimeFilter.MONTH,
     val filteredGroups: List<GroupedTrip> = emptyList(),
     val groupedSections: List<TripHistoryTimeGroup> = emptyList(),
-    val allTripsCount: Int = 0,
-    val unpaidTripsCount: Int = 0,
-    val paidTripsCount: Int = 0,
+    val filterCounts: Map<TripFilter, Int> = emptyMap(),
     val settings: PricingSettings = PricingSettings(),
     val selectedGroupForAction: GroupedTrip? = null,
-    val statusBannerMessage: String? = null
+    val statusBannerMessage: StatusMessage? = null
 )
 
 @HiltViewModel
 class TripHistoryViewModel @Inject constructor(
     private val tripRepository: TripRepository,
     settingsRepository: SettingsRepository,
+    private val changePaymentStatusUseCase: ChangePaymentStatusUseCase,
     private val driveTrackingManager: DriveTrackingManager
 ) : ViewModel() {
 
@@ -60,7 +64,7 @@ class TripHistoryViewModel @Inject constructor(
     private val filterFlow = MutableStateFlow(TripFilter.ALL)
     private val selectedTimeFilterFlow = MutableStateFlow(DashboardTimeFilter.MONTH)
     private val selectedGroupKeyFlow = MutableStateFlow<String?>(null)
-    private val statusBannerFlow = MutableStateFlow<String?>(null)
+    private val statusBannerFlow = MutableStateFlow<StatusMessage?>(null)
 
     init {
         viewModelScope.launch {
@@ -87,11 +91,7 @@ class TripHistoryViewModel @Inject constructor(
             }
         }
 
-        val filtered = when (filter) {
-            TripFilter.ALL -> bySearch
-            TripFilter.UNPAID_ONLY -> bySearch.filter { !it.isAllPaid }
-            TripFilter.PAID_ONLY -> bySearch.filter { it.isAllPaid }
-        }
+        val filtered = bySearch.filter(filter::matches)
 
         val sections = buildTimeGroupedSections(
             groups = filtered,
@@ -106,9 +106,7 @@ class TripHistoryViewModel @Inject constructor(
                 timeFilter = timeFilter,
                 filteredGroups = filtered,
                 groupedSections = sections,
-                allTripsCount = bySearch.size,
-                unpaidTripsCount = bySearch.count { !it.isAllPaid },
-                paidTripsCount = bySearch.count { it.isAllPaid },
+                filterCounts = TripFilter.entries.associateWith { bySearch.count(it::matches) },
                 settings = settings
             ),
             allGroups,
@@ -132,11 +130,13 @@ class TripHistoryViewModel @Inject constructor(
     fun sendUnpaidAlertForAll() {
         viewModelScope.launch {
             val count = driveTrackingManager.sendUnpaidTripsNotificationAlert()
-            statusBannerFlow.value = if (count > 0) {
-                "Driver reminder notification sent ($count unpaid trip(s) to collect)."
-            } else {
-                "All payments have been collected!"
-            }
+            statusBannerFlow.value = StatusMessage(
+                if (count > 0) {
+                    "Reminder sent (${countLabel(count, "unpaid trip")} to collect)."
+                } else {
+                    "All payments have been collected!"
+                }
+            )
         }
     }
 
@@ -144,10 +144,14 @@ class TripHistoryViewModel @Inject constructor(
         viewModelScope.launch {
             val sent = driveTrackingManager.sendUnpaidAlertForGroup(group)
             if (sent) {
-                statusBannerFlow.value = "Driver collection reminder sent for '${group.displayTitle}'."
+                statusBannerFlow.value = StatusMessage("Reminder sent for '${group.displayTitle}'.")
             }
             selectedGroupKeyFlow.value = null
         }
+    }
+
+    fun clearStatusBanner() {
+        statusBannerFlow.value = null
     }
 
     fun onSearchQueryChange(query: String) {
@@ -158,56 +162,22 @@ class TripHistoryViewModel @Inject constructor(
         filterFlow.value = filter
     }
 
-    fun toggleGroupPaymentStatus(group: GroupedTrip) {
-        viewModelScope.launch {
-            val targetPaidState = !group.isAllPaid
-            val groupId = group.passengerShares.firstOrNull()?.tripGroupId.orEmpty()
-            if (groupId.isNotBlank()) {
-                tripRepository.toggleGroupPaymentStatus(
-                    tripGroupId = groupId,
-                    isPaid = targetPaidState
-                )
-            } else {
-                group.passengerShares.forEach { share ->
-                    tripRepository.toggleTripPaymentStatus(
-                        tripId = share.id,
-                        isPaid = targetPaidState
-                    )
-                }
-            }
-        }
+    /** Applies to every rider who still owes, so fares that were already collected stay collected. */
+    fun setGroupPaymentStatus(group: GroupedTrip, status: PaymentStatus) =
+        changePaymentStatus { changePaymentStatusUseCase.forGroup(group, status) }
+
+    fun setSharePaymentStatus(share: Trip, status: PaymentStatus) =
+        changePaymentStatus { changePaymentStatusUseCase.forShare(share, status) }
+
+    fun undoPaymentChange(change: PaymentChange) {
+        statusBannerFlow.value = null
+        viewModelScope.launch { changePaymentStatusUseCase.undo(change) }
     }
 
-    fun toggleSinglePassengerPaid(share: Trip) {
+    /** Does nothing when the fare already had that status. */
+    private fun changePaymentStatus(change: suspend () -> PaymentChange?) {
         viewModelScope.launch {
-            tripRepository.toggleTripPaymentStatus(
-                tripId = share.id,
-                isPaid = !share.isPaid
-            )
-        }
-    }
-
-    fun toggleSinglePassengerWaived(share: Trip) {
-        viewModelScope.launch {
-            tripRepository.setTripWaived(
-                tripId = share.id,
-                isWaived = !share.isWaived
-            )
-        }
-    }
-
-    fun toggleGroupWaived(group: GroupedTrip) {
-        viewModelScope.launch {
-            val targetWaived = !group.isAllWaived
-            val groupId = group.passengerShares.firstOrNull()?.tripGroupId.orEmpty()
-            if (groupId.isNotBlank()) {
-                tripRepository.setGroupWaived(groupId, targetWaived)
-            } else {
-                group.passengerShares.forEach { share ->
-                    tripRepository.setTripWaived(share.id, targetWaived)
-                }
-            }
-            selectedGroupKeyFlow.value = null
+            change()?.let { statusBannerFlow.value = StatusMessage(it.message, undo = it) }
         }
     }
 
@@ -315,7 +285,7 @@ class TripHistoryViewModel @Inject constructor(
         return TripHistoryTimeGroup(
             key = key,
             title = title,
-            subtitle = "${bucket.size} trip(s) · Fuel $currencySymbol ${String.format(Locale.US, "%.2f", totalFuel)}",
+            subtitle = "${countLabel(bucket.size, "trip")} · Fuel $currencySymbol ${String.format(Locale.US, "%.2f", totalFuel)}",
             groups = bucket,
             paidTotal = paidTotal,
             unpaidTotal = unpaidTotal,
