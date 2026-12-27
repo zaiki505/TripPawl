@@ -176,7 +176,7 @@ fun CyberCatMascot(
                     scaleX = catScaleX.value
                     scaleY = catScaleY.value
                 }
-                .zaikiSquishClickable {
+                .zaikiSquishClickable(hasRoom = true) {
                     if (mood == CyberCatMood.FLEE) return@zaikiSquishClickable
                     val now = System.currentTimeMillis()
                     if (now - lastClickTimeMs < 900L) {

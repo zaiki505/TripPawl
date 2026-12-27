@@ -6,12 +6,16 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -62,13 +66,43 @@ class GlassAppearance(initialFrost: Float = PricingSettings.DEFAULT_GLASS_FROST)
     /** 0 is clear, 1 is fully frosted. */
     var frost by mutableFloatStateOf(initialFrost)
 
+    /**
+     * [frost] eased so that most of the frosting is gone well before the clear end, instead of only
+     * at the last pixel of the slider. Surfaces should use this rather than [frost].
+     */
+    val frosting: Float
+        get() {
+            val clarity = 1f - frost.coerceIn(0f, 1f)
+            return 1f - clarity * clarity
+        }
+
     /** Replaces glass with a near-solid surface when the system asks for high contrast text. */
     var reduceTransparency by mutableStateOf(false)
 
     /** False when surfaces fall back to a plain tint instead of showing what is behind them. */
     val isGlassEnabled: Boolean
         get() = GlassLensEffect.isSupported && !reduceTransparency
+
+    /** Changes when glass has to look at its backdrop again. Surfaces read it while drawing. */
+    internal var backdropVersion by mutableIntStateOf(0)
+        private set
+
+    /**
+     * Keeps glass in step with [pageColor] while the theme fades from one to the other.
+     *
+     * A sheet has its own window and can draw before the page behind it is repainted, which would
+     * leave the old theme showing through until something else moved.
+     */
+    suspend fun followPageColor(pageColor: () -> Color) {
+        snapshotFlow(pageColor).collect {
+            repeat(FramesUntilRepainted) { withFrameNanos {} }
+            backdropVersion++
+        }
+    }
 }
+
+/** One frame to compose a new page color and one for every window to draw it. */
+private const val FramesUntilRepainted = 2
 
 val LocalGlassAppearance = staticCompositionLocalOf { GlassAppearance() }
 

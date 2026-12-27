@@ -3,7 +3,6 @@ package com.zaiki.trippawl.ui.riders
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -56,7 +55,6 @@ import com.zaiki.trippawl.ui.components.ZaikiBackToTopButton
 import com.zaiki.trippawl.ui.components.ZaikiBentoCard
 import com.zaiki.trippawl.ui.components.ZaikiCircularAddFab
 import com.zaiki.trippawl.ui.components.ZaikiConfirmDialog
-import com.zaiki.trippawl.ui.components.ZaikiDetailPanel
 import com.zaiki.trippawl.ui.components.ZaikiFormField
 import com.zaiki.trippawl.ui.components.ZaikiHairlineDivider
 import com.zaiki.trippawl.ui.components.ZaikiPrimaryButton
@@ -65,14 +63,18 @@ import com.zaiki.trippawl.ui.components.ZaikiSectionHeader
 import com.zaiki.trippawl.ui.components.ZaikiStatusToast
 import com.zaiki.trippawl.ui.components.ZaikiTagCategory
 import com.zaiki.trippawl.ui.components.ZaikiTagPill
+import com.zaiki.trippawl.ui.components.shareText
 import com.zaiki.trippawl.ui.components.zaikiSquishClickable
-import com.zaiki.trippawl.ui.dashboard.formatMoney
+import com.zaiki.trippawl.domain.model.formatMoney
 import com.zaiki.trippawl.ui.glass.LocalAuroraBackdrop
 import com.zaiki.trippawl.ui.glass.ZaikiGlassAlertDialog
 import com.zaiki.trippawl.ui.glass.ZaikiGlassSheet
+import com.zaiki.trippawl.ui.glass.blurredScrollEdges
 import com.zaiki.trippawl.ui.glass.glassSource
+import com.zaiki.trippawl.ui.glass.glassSurface
 import com.zaiki.trippawl.ui.glass.plus
 import com.zaiki.trippawl.ui.glass.rememberGlassSource
+import com.zaiki.trippawl.ui.glass.rememberOutlinedSurface
 import com.zaiki.trippawl.ui.history.TripLedgerDetailCard
 import com.zaiki.trippawl.ui.theme.ZaikiDimens
 import com.zaiki.trippawl.ui.theme.ZaikiRadii
@@ -170,7 +172,7 @@ fun RiderSummaryScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Tap a rider to see their trips, settle up or share a summary.",
+                        text = "Tap a rider to see their trips, settle up or share only their part.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textMuted
                     )
@@ -178,9 +180,9 @@ fun RiderSummaryScreen(
                     if (ridersWithDebt > 0) {
                         Spacer(modifier = Modifier.height(10.dp))
                         ZaikiSecondaryButton(
-                            text = "Remind me to collect",
+                            text = "Share summary",
                             isAccentTinted = true,
-                            onClick = viewModel::sendUnpaidAlertForAllRiders,
+                            onClick = { coroutineScope.launch { context.shareText(viewModel.unpaidSummary()) } },
                             modifier = Modifier.fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
                         )
@@ -291,8 +293,12 @@ fun RiderSummaryScreen(
             sheetState = sheetState
         ) {
             Box {
+                val ledgerState = rememberLazyListState()
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth(),
+                    state = ledgerState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .blurredScrollEdges(ledgerState),
                     contentPadding = PaddingValues(
                         start = ZaikiDimens.ScreenHorizontal,
                         end = ZaikiDimens.ScreenHorizontal,
@@ -370,10 +376,8 @@ fun RiderSummaryScreen(
                                     text = "Share",
                                     isAccentTinted = true,
                                     onClick = {
-                                        copyAndShareSummary(
-                                            context = context,
-                                            summaryText = uiState.formattedShareText
-                                        )
+                                        copyToClipboard(context, uiState.formattedShareText)
+                                        context.shareText(uiState.formattedShareText)
                                         viewModel.notifyCopiedToClipboard(selectedSummary.rider.name)
                                     },
                                     modifier = Modifier.weight(1f),
@@ -407,7 +411,13 @@ fun RiderSummaryScreen(
 
                     // Pre-formatted WhatsApp / Clipboard Summary Preview
                     item {
-                        ZaikiDetailPanel(title = "SUMMARY TO SHARE") {
+                        ZaikiBentoCard(contentPadding = PaddingValues(16.dp)) {
+                            Text(
+                                text = "SUMMARY TO SHARE",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.highlightText
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
                             Text(
                                 text = uiState.formattedShareText,
                                 style = MaterialTheme.typography.bodySmall,
@@ -593,8 +603,9 @@ private fun SettleBalanceDialog(
             )
         },
         text = {
+            val scrollState = rememberScrollState()
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier.blurredScrollEdges(scrollState).verticalScroll(scrollState),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
@@ -756,12 +767,15 @@ private fun RiderActionChip(
     color: androidx.compose.ui.graphics.Color,
     onClick: () -> Unit
 ) {
+    val surface = rememberOutlinedSurface(
+        shape = ZaikiRadii.Pill,
+        fill = color.copy(alpha = 0.12f),
+        border = color.copy(alpha = 0.35f)
+    )
     Box(
         modifier = Modifier
-            .zaikiSquishClickable(onClick = onClick)
-            .clip(ZaikiRadii.Pill)
-            .background(color.copy(alpha = 0.12f))
-            .border(BorderStroke(1.dp, color.copy(alpha = 0.35f)), ZaikiRadii.Pill)
+            .zaikiSquishClickable(lightShape = ZaikiRadii.Pill, surface = surface, onClick = onClick)
+            .glassSurface(surface)
             .padding(horizontal = 14.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -778,15 +792,4 @@ private fun copyToClipboard(context: Context, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     val clip = ClipData.newPlainText("TripPawl Carpool Summary", text)
     clipboard?.setPrimaryClip(clip)
-}
-
-private fun copyAndShareSummary(context: Context, summaryText: String) {
-    copyToClipboard(context, summaryText)
-    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, summaryText)
-    }
-    val chooser = Intent.createChooser(sendIntent, "Share Carpool Summary via")
-    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { context.startActivity(chooser) }
 }

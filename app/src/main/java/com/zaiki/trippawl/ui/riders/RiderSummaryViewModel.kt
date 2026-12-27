@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zaiki.trippawl.domain.model.PaymentStatus
 import com.zaiki.trippawl.domain.model.PricingSettings
-import com.zaiki.trippawl.domain.model.countLabel
 import com.zaiki.trippawl.domain.model.Rider
 import com.zaiki.trippawl.domain.model.RiderDebtSummary
 import com.zaiki.trippawl.domain.model.Trip
@@ -13,9 +12,9 @@ import com.zaiki.trippawl.domain.repository.SettingsRepository
 import com.zaiki.trippawl.domain.repository.TripRepository
 import com.zaiki.trippawl.domain.usecase.ChangePaymentStatusUseCase
 import com.zaiki.trippawl.domain.usecase.FormatShareSummaryUseCase
+import com.zaiki.trippawl.domain.usecase.FormatUnpaidSummaryUseCase
 import com.zaiki.trippawl.domain.usecase.PaymentChange
 import com.zaiki.trippawl.ui.components.StatusMessage
-import com.zaiki.trippawl.tracking.DriveTrackingManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,7 +54,7 @@ class RiderSummaryViewModel @Inject constructor(
     settingsRepository: SettingsRepository,
     private val changePaymentStatusUseCase: ChangePaymentStatusUseCase,
     private val formatShareSummaryUseCase: FormatShareSummaryUseCase,
-    private val driveTrackingManager: DriveTrackingManager
+    private val formatUnpaidSummaryUseCase: FormatUnpaidSummaryUseCase
 ) : ViewModel() {
 
     private val selectedRiderIdFlow = MutableStateFlow<Long?>(null)
@@ -201,16 +200,6 @@ class RiderSummaryViewModel @Inject constructor(
         statusBannerFlow.value = StatusMessage("Copied $riderName's summary to clipboard! Ready for WhatsApp.")
     }
 
-    fun sendUnpaidAlertForAllRiders() {
-        viewModelScope.launch {
-            val count = driveTrackingManager.sendUnpaidTripsNotificationAlert()
-            statusBannerFlow.value = StatusMessage(
-                if (count > 0) {
-                    "Reminder sent (${countLabel(count, "unpaid trip")} still to collect)."
-                } else {
-                    "All payments have been collected!"
-                }
-            )
-        }
-    }
+    /** Who still owes what, ready to send. */
+    suspend fun unpaidSummary(): String = formatUnpaidSummaryUseCase.forAllTrips()
 }

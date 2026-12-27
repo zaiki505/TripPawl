@@ -87,6 +87,9 @@ dependencies {
     // Jetpack DataStore Preferences
     implementation(libs.androidx.datastore.preferences)
 
+    // Background work
+    implementation(libs.androidx.work.runtime)
+
     // Hilt Dependency Injection
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)

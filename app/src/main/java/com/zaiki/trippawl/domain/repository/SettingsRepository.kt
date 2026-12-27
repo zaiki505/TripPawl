@@ -8,7 +8,9 @@ import kotlinx.coroutines.flow.Flow
  */
 interface SettingsRepository {
     val settingsFlow: Flow<PricingSettings>
-    suspend fun updateSettings(settings: PricingSettings)
+
+    /** Applies [change] to the stored settings in one step and returns the result. */
+    suspend fun updateSettings(change: (PricingSettings) -> PricingSettings): PricingSettings
     suspend fun toggleDarkTheme(isDark: Boolean)
     suspend fun setGlassFrost(frost: Float)
     suspend fun resetToDefaults()

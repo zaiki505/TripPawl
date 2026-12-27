@@ -1,12 +1,13 @@
 package com.zaiki.trippawl.data.repository
 
+import androidx.room.withTransaction
+import com.zaiki.trippawl.data.local.TripPawlDatabase
 import com.zaiki.trippawl.data.local.dao.TripDao
 import com.zaiki.trippawl.data.local.entity.TripEntity
 import com.zaiki.trippawl.domain.model.DashboardMetrics
 import com.zaiki.trippawl.domain.model.PaymentStatus
-import com.zaiki.trippawl.domain.model.RecurrenceUnit
 import com.zaiki.trippawl.domain.model.Trip
-import com.zaiki.trippawl.domain.model.computeNextOccurrenceMillis
+import com.zaiki.trippawl.domain.model.dueOccurrences
 import com.zaiki.trippawl.domain.repository.TripRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -21,6 +22,7 @@ private const val MAX_IDS_PER_UPDATE = 900
  */
 @Singleton
 class TripRepositoryImpl @Inject constructor(
+    private val database: TripPawlDatabase,
     private val tripDao: TripDao
 ) : TripRepository {
 
@@ -93,85 +95,29 @@ class TripRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun processDueRecurringTrips(nowMillis: Long): Int {
-        val dueRows = tripDao.getDueRecurringTripsWithRider(nowMillis).map { it.toDomainModel() }
-        if (dueRows.isEmpty()) return 0
+    override fun observeNextRecurringTripDate(): Flow<Long?> = tripDao.observeNextOccurrenceDate()
 
-        val dueGroups = dueRows.groupBy { trip ->
-            trip.tripGroupId.takeIf { it.isNotBlank() } ?: "single_${trip.id}"
-        }
-        var spawnedGroupsCount = 0
-
-        for ((_, shares) in dueGroups) {
-            val first = shares.firstOrNull() ?: continue
-            val unit = first.recurrenceUnit
-            val interval = first.recurrenceInterval.coerceAtLeast(1)
-            val endDate = first.recurrenceEndDate
-
-            if (!first.isRecurring || unit == RecurrenceUnit.NONE) {
+    // One transaction, so a trip cannot be logged twice by the app and its background work, and a
+    // schedule cannot get lost when Android stops the app halfway.
+    override suspend fun processDueRecurringTrips(nowMillis: Long): List<Trip> = database.withTransaction {
+        tripDao.getDueRecurringTripsWithRider(nowMillis)
+            .map { it.toDomainModel() }
+            .groupBy { trip -> trip.tripGroupId.ifBlank { "single_${trip.id}" } }
+            .values
+            .flatMap { shares ->
+                val newShares = shares.dueOccurrences(nowMillis) { date ->
+                    "grp_rec_${date}_${UUID.randomUUID().toString().take(8)}"
+                }
+                // The schedule moves on to the newest ride. A series that is over stops repeating.
                 shares.forEach { share ->
-                    tripDao.updateTripRecurrenceNextDate(share.id, isRecurring = false, nextOccurrenceDate = null)
-                }
-                continue
-            }
-
-            var currentOccurrenceMillis = first.nextOccurrenceDate ?: continue
-            if (endDate != null && currentOccurrenceMillis > endDate) {
-                shares.forEach { share ->
-                    tripDao.updateTripRecurrenceNextDate(share.id, isRecurring = false, nextOccurrenceDate = null)
-                }
-                continue
-            }
-
-            // Clear the old template's pending nextOccurrenceDate so only the newest spawned occurrence schedules the next one
-            shares.forEach { share ->
-                tripDao.updateTripRecurrenceNextDate(share.id, isRecurring = true, nextOccurrenceDate = null)
-            }
-
-            var safetyCounter = 0
-
-            while (currentOccurrenceMillis <= nowMillis && safetyCounter < 12) {
-                safetyCounter++
-                val nextFollowingMillis = computeNextOccurrenceMillis(
-                    fromMillis = currentOccurrenceMillis,
-                    interval = interval,
-                    unit = unit
-                )
-                val isNextPastEnd = endDate != null && nextFollowingMillis != null && nextFollowingMillis > endDate
-                val scheduledNext = if (isNextPastEnd) null else nextFollowingMillis
-                val isLastCatchup = scheduledNext == null || scheduledNext > nowMillis
-                val newGroupId = "grp_rec_${currentOccurrenceMillis}_${UUID.randomUUID().toString().take(8)}"
-                val durationDelta = if (first.arrivalDate != null && first.arrivalDate > first.tripDate) {
-                    first.arrivalDate - first.tripDate
-                } else {
-                    null
-                }
-
-                shares.forEach { templateShare ->
-                    val spawned = templateShare.copy(
-                        id = 0L,
-                        tripGroupId = newGroupId,
-                        tripDate = currentOccurrenceMillis,
-                        arrivalDate = durationDelta?.let { currentOccurrenceMillis + it },
-                        // Waiving or paying one ride does not settle the ones after it.
-                        isPaid = false,
-                        isWaived = false,
-                        settledDate = null,
-                        isRecurring = !isNextPastEnd,
-                        recurrenceInterval = interval,
-                        recurrenceUnit = unit,
-                        nextOccurrenceDate = if (isLastCatchup) scheduledNext else null,
-                        recurrenceEndDate = endDate
+                    tripDao.updateTripRecurrenceNextDate(
+                        tripId = share.id,
+                        isRecurring = newShares.isNotEmpty(),
+                        nextOccurrenceDate = null
                     )
-                    tripDao.insertTrip(TripEntity.fromDomainModel(spawned))
                 }
-                spawnedGroupsCount++
-
-                if (scheduledNext == null) break
-                currentOccurrenceMillis = scheduledNext
+                newShares.forEach { tripDao.insertTrip(TripEntity.fromDomainModel(it)) }
+                newShares
             }
-        }
-
-        return spawnedGroupsCount
     }
 }

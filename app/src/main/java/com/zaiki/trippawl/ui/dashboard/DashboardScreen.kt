@@ -40,8 +40,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -82,6 +80,7 @@ import com.zaiki.trippawl.domain.model.countLabel
 import com.zaiki.trippawl.domain.model.PaymentStatus
 import com.zaiki.trippawl.domain.model.Rider
 import com.zaiki.trippawl.domain.model.Trip
+import com.zaiki.trippawl.domain.model.formatMoney
 import com.zaiki.trippawl.domain.model.paymentStatus
 import com.zaiki.trippawl.tracking.CompletedDriveSummary
 import com.zaiki.trippawl.tracking.DriveTrackingState
@@ -94,6 +93,7 @@ import com.zaiki.trippawl.ui.components.ZaikiDetailPanel
 import com.zaiki.trippawl.ui.components.ZaikiFilterChip
 import com.zaiki.trippawl.ui.components.ZaikiFormField
 import com.zaiki.trippawl.ui.components.ZaikiHairlineDivider
+import com.zaiki.trippawl.ui.components.ZaikiIconButton
 import com.zaiki.trippawl.ui.components.ZaikiPaymentStatusChip
 import com.zaiki.trippawl.ui.components.ZaikiPrimaryButton
 import com.zaiki.trippawl.ui.components.ZaikiSecondaryButton
@@ -102,13 +102,17 @@ import com.zaiki.trippawl.ui.components.ZaikiStatusToast
 import com.zaiki.trippawl.ui.components.ZaikiTagCategory
 import com.zaiki.trippawl.ui.components.ZaikiTagPill
 import com.zaiki.trippawl.ui.components.ZaikiThemeToggleButton
+import com.zaiki.trippawl.ui.components.shareText
 import com.zaiki.trippawl.ui.components.zaikiSquishClickable
+import com.zaiki.trippawl.ui.glass.KeepFocusOffScrollEdges
 import com.zaiki.trippawl.ui.glass.LocalAuroraBackdrop
 import com.zaiki.trippawl.ui.glass.ZaikiGlassAlertDialog
 import com.zaiki.trippawl.ui.glass.ZaikiGlassSheet
+import com.zaiki.trippawl.ui.glass.blurredScrollEdges
 import com.zaiki.trippawl.ui.glass.glassSource
 import com.zaiki.trippawl.ui.glass.plus
 import com.zaiki.trippawl.ui.glass.rememberGlassSource
+import com.zaiki.trippawl.ui.glass.ZaikiGlassSegments
 import com.zaiki.trippawl.ui.theme.ZaikiDimens
 import com.zaiki.trippawl.ui.theme.ZaikiRadii
 import com.zaiki.trippawl.ui.theme.ZaikiThemeTokens
@@ -354,7 +358,7 @@ fun DashboardScreen(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = if (uiState.metrics.unpaidTripCount > 0) {
-                            "Tap to see who owes what and share a summary."
+                            "Tap to see who owes what."
                         } else {
                             "Everyone is settled up! Clean carpool slate."
                         },
@@ -369,9 +373,9 @@ fun DashboardScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             ZaikiSecondaryButton(
-                                text = "Remind me",
+                                text = "Share summary",
                                 isAccentTinted = true,
-                                onClick = viewModel::sendUnpaidTripsAlert,
+                                onClick = { coroutineScope.launch { context.shareText(viewModel.unpaidSummary()) } },
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
                             )
@@ -758,10 +762,12 @@ fun DashboardScreen(
 
                 // Quick-Select Checkboxes for Saved Passengers. This part scrolls and gives way first, so
                 // the confirm button stays reachable with a long roster or the keyboard open.
+                val passengerScroll = rememberScrollState()
                 ZaikiBentoCard(
                     modifier = Modifier
                         .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
+                        .blurredScrollEdges(passengerScroll)
+                        .verticalScroll(passengerScroll)
                 ) {
                     if (uiState.savedRiders.isEmpty()) {
                         Text(
@@ -1170,7 +1176,7 @@ internal fun PassengerCheckboxRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .zaikiSquishClickable(role = Role.Checkbox, onClick = onToggle)
+            .zaikiSquishClickable(role = Role.Checkbox, lightShape = ZaikiRadii.Panel, onClick = onToggle)
             .semantics { toggleableState = ToggleableState(checked) }
             .clip(ZaikiRadii.Panel)
             .background(bgColor)
@@ -1261,269 +1267,274 @@ private fun DriveCompletedSplitSheet(
         onDismissRequest = viewModel::postponeCompletedDrive,
         sheetState = sheetState
     ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding(),
-            contentPadding = PaddingValues(
-                start = ZaikiDimens.ScreenHorizontal,
-                end = ZaikiDimens.ScreenHorizontal,
-                top = 4.dp,
-                bottom = 40.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "DRIVE COMPLETED",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.available
-                        )
-                        Text(
-                            text = "Save this drive",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text(
-                            text = "${timeFormat.format(Date(summary.startTimeMillis))} to ${timeFormat.format(Date(summary.arrivalTimeMillis))}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textMuted
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    ZaikiSecondaryButton(
-                        text = "Discard",
-                        isDestructive = true,
-                        onClick = { showDiscardDialog = true },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
-                    )
-                }
-            }
-
-            // 1. Trip Name, Distance & Manual Overrides (Toll Fees & Parking Fees)
-            item {
-                ZaikiBentoCard {
-                    Text(
-                        text = "1. TRIP DETAILS",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.highlightText
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    ZaikiFormField(
-                        label = "Trip name (optional)",
-                        value = tripNameInput,
-                        onValueChange = { tripNameInput = it },
-                        placeholder = "e.g., Monday Class, Campus Run..."
-                    )
-                    if (recentTripNames.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            recentTripNames.forEach { recentName ->
-                                ZaikiFilterChip(
-                                    label = recentName,
-                                    selected = tripNameInput.equals(recentName, ignoreCase = true),
-                                    onClick = { tripNameInput = recentName }
-                                )
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    ZaikiFormField(
-                        label = "Distance",
-                        value = distanceInput,
-                        onValueChange = { distanceInput = it },
-                        suffix = "km",
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        ZaikiFormField(
-                            label = "Toll",
-                            value = tollInput,
-                            onValueChange = { tollInput = it },
-                            placeholder = "0.00",
-                            suffix = currencySymbol,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.weight(1f)
-                        )
-                        ZaikiFormField(
-                            label = "Parking",
-                            value = parkingInput,
-                            onValueChange = { parkingInput = it },
-                            placeholder = "0.00",
-                            suffix = currencySymbol,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    ZaikiFormField(
-                        label = "Each rider pays (optional)",
-                        value = customRiderFareInput,
-                        onValueChange = { customRiderFareInput = it },
-                        placeholder = "Auto (${String.format(Locale.US, "%.2f", preview.riderShare)})",
-                        suffix = "$currencySymbol/pax",
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-                    )
-                }
-            }
-
-            // 2. Passengers on this Drive
-            item {
-                ZaikiBentoCard {
-                    Text(
-                        text = "2. PASSENGERS (${selectedIds.size} SELECTED)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.highlightText
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    if (savedRiders.isEmpty()) {
-                        Text(
-                            text = "Will be logged under default 'Carpool Passenger' profile.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textMuted
-                        )
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            savedRiders.forEach { rider ->
-                                val isChecked = rider.id in selectedIds
-                                PassengerCheckboxRow(
-                                    rider = rider,
-                                    checked = isChecked,
-                                    onToggle = {
-                                        val next = selectedIds.toMutableSet()
-                                        if (!next.add(rider.id)) next.remove(rider.id)
-                                        selectedIds = next
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "PAYMENT STATUS",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textMuted
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ZaikiFilterChip(
-                            label = "Unpaid",
-                            selected = !isPaid && !isWaived,
-                            onClick = {
-                                isPaid = false
-                                isWaived = false
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ZaikiFilterChip(
-                            label = "Paid",
-                            selected = isPaid && !isWaived,
-                            onClick = {
-                                isPaid = true
-                                isWaived = false
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ZaikiFilterChip(
-                            label = "Waived",
-                            selected = isWaived,
-                            onClick = {
-                                isPaid = true
-                                isWaived = true
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
-
-            // 3. Automatic Cost & Split Formula Breakdown
-            item {
-                ZaikiDetailPanel(
-                    title = "COST AND SPLIT",
-                    borderColor = colors.borderAccent
-                ) {
-                    Text(
-                        text = "Total Trip Cost = ${formatMoney(currencySymbol, preview.totalTripFare)} " +
-                            "(Fuel/Base: ${formatMoney(currencySymbol, preview.baseTripCost)} + " +
-                            "Wear: ${formatMoney(currencySymbol, preview.maintenanceSurcharge)} + " +
-                            "Toll/Parking: ${formatMoney(currencySymbol, preview.effectiveTollAmount + preview.parkingAmount)})",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textBody
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = if (preview.isShortTrip) {
-                            "Short-Trip Rule: Every passenger pays flat ${formatMoney(currencySymbol, preview.riderShare)} for 1 trip (${countLabel(preview.passengerCount, "passenger")})"
-                        } else {
-                            "Split Formula: ${formatMoney(currencySymbol, preview.totalTripFare)} ÷ ${preview.totalOccupants} occupants (${countLabel(preview.passengerCount, "passenger")} + 1 driver)"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textMuted
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
+        KeepFocusOffScrollEdges {
+            val formState = rememberLazyListState()
+            LazyColumn(
+                state = formState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding()
+                    .blurredScrollEdges(formState),
+                contentPadding = PaddingValues(
+                    start = ZaikiDimens.ScreenHorizontal,
+                    end = ZaikiDimens.ScreenHorizontal,
+                    top = 4.dp,
+                    bottom = 40.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "SHARE PER PERSON:",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.highlightText,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = formatMoney(currencySymbol, effectiveSharePerPerson),
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = colors.highlightText,
-                            fontWeight = FontWeight.ExtraBold
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "DRIVE COMPLETED",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.available
+                            )
+                            Text(
+                                text = "Save this drive",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "${timeFormat.format(Date(summary.startTimeMillis))} to ${timeFormat.format(Date(summary.arrivalTimeMillis))}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textMuted
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        ZaikiSecondaryButton(
+                            text = "Discard",
+                            isDestructive = true,
+                            onClick = { showDiscardDialog = true },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
                         )
                     }
                 }
-            }
 
-            item {
-                val needsPassenger = savedRiders.isNotEmpty() && selectedIds.isEmpty()
-                ZaikiPrimaryButton(
-                    text = if (needsPassenger) {
-                        "Choose a passenger to save"
-                    } else {
-                        "Save trip · ${formatMoney(currencySymbol, effectiveSharePerPerson * preview.passengerCount)}"
-                    },
-                    enabled = !needsPassenger,
-                    onClick = {
-                        viewModel.saveCompletedDrive(
-                            tripName = tripNameInput,
-                            distanceOverrideKm = parsedDistance,
-                            tollAmount = parsedToll,
-                            parkingAmount = parsedParking,
-                            selectedPassengerIds = selectedIds,
-                            customPaymentPerRider = parsedCustomRiderFare,
-                            isPaid = isPaid || isWaived,
-                            isWaived = isWaived
+                // 1. Trip Name, Distance & Manual Overrides (Toll Fees & Parking Fees)
+                item {
+                    ZaikiBentoCard {
+                        Text(
+                            text = "1. TRIP DETAILS",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.highlightText
                         )
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        ZaikiFormField(
+                            label = "Trip name (optional)",
+                            value = tripNameInput,
+                            onValueChange = { tripNameInput = it },
+                            placeholder = "e.g., Monday Class, Campus Run..."
+                        )
+                        if (recentTripNames.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                recentTripNames.forEach { recentName ->
+                                    ZaikiFilterChip(
+                                        label = recentName,
+                                        selected = tripNameInput.equals(recentName, ignoreCase = true),
+                                        onClick = { tripNameInput = recentName }
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        ZaikiFormField(
+                            label = "Distance",
+                            value = distanceInput,
+                            onValueChange = { distanceInput = it },
+                            suffix = "km",
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ZaikiFormField(
+                                label = "Toll",
+                                value = tollInput,
+                                onValueChange = { tollInput = it },
+                                placeholder = "0.00",
+                                suffix = currencySymbol,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.weight(1f)
+                            )
+                            ZaikiFormField(
+                                label = "Parking",
+                                value = parkingInput,
+                                onValueChange = { parkingInput = it },
+                                placeholder = "0.00",
+                                suffix = currencySymbol,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        ZaikiFormField(
+                            label = "Each rider pays (optional)",
+                            value = customRiderFareInput,
+                            onValueChange = { customRiderFareInput = it },
+                            placeholder = "Auto (${String.format(Locale.US, "%.2f", preview.riderShare)})",
+                            suffix = "$currencySymbol/pax",
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                        )
+                    }
+                }
+
+                // 2. Passengers on this Drive
+                item {
+                    ZaikiBentoCard {
+                        Text(
+                            text = "2. PASSENGERS (${selectedIds.size} SELECTED)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.highlightText
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        if (savedRiders.isEmpty()) {
+                            Text(
+                                text = "Will be logged under default 'Carpool Passenger' profile.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textMuted
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                savedRiders.forEach { rider ->
+                                    val isChecked = rider.id in selectedIds
+                                    PassengerCheckboxRow(
+                                        rider = rider,
+                                        checked = isChecked,
+                                        onToggle = {
+                                            val next = selectedIds.toMutableSet()
+                                            if (!next.add(rider.id)) next.remove(rider.id)
+                                            selectedIds = next
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "PAYMENT STATUS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textMuted
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ZaikiFilterChip(
+                                label = "Unpaid",
+                                selected = !isPaid && !isWaived,
+                                onClick = {
+                                    isPaid = false
+                                    isWaived = false
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ZaikiFilterChip(
+                                label = "Paid",
+                                selected = isPaid && !isWaived,
+                                onClick = {
+                                    isPaid = true
+                                    isWaived = false
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ZaikiFilterChip(
+                                label = "Waived",
+                                selected = isWaived,
+                                onClick = {
+                                    isPaid = true
+                                    isWaived = true
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                // 3. Automatic Cost & Split Formula Breakdown
+                item {
+                    ZaikiDetailPanel(
+                        title = "COST AND SPLIT",
+                        borderColor = colors.borderAccent
+                    ) {
+                        Text(
+                            text = "Total Trip Cost = ${formatMoney(currencySymbol, preview.totalTripFare)} " +
+                                "(Fuel/Base: ${formatMoney(currencySymbol, preview.baseTripCost)} + " +
+                                "Wear: ${formatMoney(currencySymbol, preview.maintenanceSurcharge)} + " +
+                                "Toll/Parking: ${formatMoney(currencySymbol, preview.effectiveTollAmount + preview.parkingAmount)})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textBody
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = if (preview.isShortTrip) {
+                                "Short-Trip Rule: Every passenger pays flat ${formatMoney(currencySymbol, preview.riderShare)} for 1 trip (${countLabel(preview.passengerCount, "passenger")})"
+                            } else {
+                                "Split Formula: ${formatMoney(currencySymbol, preview.totalTripFare)} ÷ ${preview.totalOccupants} occupants (${countLabel(preview.passengerCount, "passenger")} + 1 driver)"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textMuted
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "SHARE PER PERSON:",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.highlightText,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = formatMoney(currencySymbol, effectiveSharePerPerson),
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = colors.highlightText,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    val needsPassenger = savedRiders.isNotEmpty() && selectedIds.isEmpty()
+                    ZaikiPrimaryButton(
+                        text = if (needsPassenger) {
+                            "Choose a passenger to save"
+                        } else {
+                            "Save trip · ${formatMoney(currencySymbol, effectiveSharePerPerson * preview.passengerCount)}"
+                        },
+                        enabled = !needsPassenger,
+                        onClick = {
+                            viewModel.saveCompletedDrive(
+                                tripName = tripNameInput,
+                                distanceOverrideKm = parsedDistance,
+                                tollAmount = parsedToll,
+                                parkingAmount = parsedParking,
+                                selectedPassengerIds = selectedIds,
+                                customPaymentPerRider = parsedCustomRiderFare,
+                                isPaid = isPaid || isWaived,
+                                isWaived = isWaived
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }
@@ -1650,7 +1661,6 @@ private fun RecentGroupedTripDashboardCard(
             Spacer(modifier = Modifier.height(10.dp))
             RiderPaymentChips(
                 shares = group.passengerShares,
-                currencySymbol = currencySymbol,
                 onStatusSelected = onRiderStatusSelected
             )
         }
@@ -1678,7 +1688,6 @@ internal val GroupedTrip.totalDecoration: TextDecoration?
 @Composable
 internal fun RiderPaymentChips(
     shares: List<Trip>,
-    currencySymbol: String,
     onStatusSelected: (Trip, PaymentStatus) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1688,14 +1697,13 @@ internal fun RiderPaymentChips(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         shares.forEach { share ->
-            val fare = "${share.riderName} (${formatMoney(currencySymbol, share.calculatedFare)})"
             ZaikiPaymentStatusChip(
                 status = share.paymentStatus,
                 onStatusSelected = { onStatusSelected(share, it) },
                 text = if (share.paymentStatus == PaymentStatus.UNPAID) {
-                    fare
+                    share.riderName
                 } else {
-                    "$fare · ${share.paymentStatus.label}"
+                    "${share.riderName} · ${share.paymentStatus.label}"
                 }
             )
         }
@@ -1791,14 +1799,12 @@ private fun DriveLogDashboardCard(
                         onClick = onReopen
                     )
                 }
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = "Delete drive",
-                        tint = colors.textMuted,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                ZaikiIconButton(
+                    icon = Icons.Default.Delete,
+                    description = "Delete drive",
+                    tint = colors.textMuted,
+                    onClick = onDelete
+                )
             }
         }
     }
@@ -1810,49 +1816,16 @@ fun DashboardTimeFilterPill(
     onFilterSelected: (DashboardTimeFilter) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = ZaikiThemeTokens.colors
     Box(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier
-                .clip(ZaikiRadii.Pill)
-                .background(colors.surfaceChip)
-                .border(BorderStroke(1.dp, colors.borderChip), ZaikiRadii.Pill)
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            DashboardTimeFilter.entries.forEach { filter ->
-                val isSelected = filter == selectedFilter
-                val bg = if (isSelected) colors.highlightFill else Color.Transparent
-                val textColor = if (isSelected) Color.White else colors.textMuted
-                val fontW = if (isSelected) FontWeight.Bold else FontWeight.Medium
-
-                Box(
-                    modifier = Modifier
-                        .zaikiSquishClickable(role = Role.Tab, onClick = { onFilterSelected(filter) })
-                        .semantics { selected = isSelected }
-                        .clip(ZaikiRadii.Pill)
-                        .background(bg)
-                        .padding(horizontal = 16.dp, vertical = 9.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = filter.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = textColor,
-                        fontWeight = fontW
-                    )
-                }
-            }
-        }
+        ZaikiGlassSegments(
+            options = DashboardTimeFilter.entries.map { it.label },
+            selectedIndex = selectedFilter.ordinal,
+            onSelected = { onFilterSelected(DashboardTimeFilter.entries[it]) }
+        )
     }
-}
-
-internal fun formatMoney(currencySymbol: String, amount: Double): String {
-    return "$currencySymbol ${String.format(Locale.US, "%.2f", amount)}"
 }
 
 internal fun formatDecimal(value: Double): String {

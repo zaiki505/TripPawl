@@ -1,12 +1,8 @@
 package com.zaiki.trippawl.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,7 +10,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,18 +22,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -50,34 +39,36 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpSize
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
+import com.zaiki.trippawl.ui.glass.FloatingControls
+import com.zaiki.trippawl.ui.glass.GlassAppearance
 import com.zaiki.trippawl.ui.glass.GlassBackdrop
 import com.zaiki.trippawl.ui.glass.GlassMaterials
+import com.zaiki.trippawl.ui.glass.GlassTabsLens
+import com.zaiki.trippawl.ui.glass.GlassTabsState
+import com.zaiki.trippawl.ui.glass.LocalGlassAppearance
+import com.zaiki.trippawl.ui.glass.glassMerge
 import com.zaiki.trippawl.ui.glass.glassSource
-import com.zaiki.trippawl.ui.glass.glassSpring
-import com.zaiki.trippawl.ui.glass.liftedSize
+import com.zaiki.trippawl.ui.glass.glassTabsDrag
 import com.zaiki.trippawl.ui.glass.liquidGlass
+import com.zaiki.trippawl.ui.glass.outerShadow
 import com.zaiki.trippawl.ui.glass.plus
 import com.zaiki.trippawl.ui.glass.rememberGlassSource
+import com.zaiki.trippawl.ui.glass.rememberGlassSurface
+import com.zaiki.trippawl.ui.glass.rememberGlassTabsState
 import com.zaiki.trippawl.ui.theme.ZaikiThemeTokens
-import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.launch
 
@@ -107,6 +98,7 @@ data class ZaikiNavItem(
  * - The bar bends and frosts the screen scrolling beneath it ([backdrop]).
  * - At rest the selected tab sits on the purple capsule. While a finger is down the capsule lifts
  *   into a clear lens that follows it, and letting go selects the nearest tab.
+ * - The capsule and lens stretch with speed, wobble as they stop, and resist a pull past the ends.
  */
 @Composable
 fun ZaikiNavPill(
@@ -120,14 +112,20 @@ fun ZaikiNavPill(
     val isDark = colors.isDark
     val selectedIndex = items.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
     val tabCount = items.size.coerceAtLeast(1)
-    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    // Positions below count from the left edge, so mirror the index when tabs are laid out RTL.
-    fun visualIndex(index: Int) = if (isRtl) tabCount - 1 - index else index
-
     val capsuleShape = RoundedCornerShape(percent = 50)
     val barTint = if (isDark) Color(0xFF16151E) else Color(0xFFF3F3F8)
-    val activeContentColor = if (isDark) Color(0xFFD9B0FF) else Color(0xFF6D28D9)
-    val inactiveContentColor = if (isDark) Color(0xFFC4C4CE) else Color(0xFF51515C)
+    // Clear glass has little tint to set words apart from the page, so their colour gets stronger.
+    val appearance = LocalGlassAppearance.current
+    val activeContentColor = if (isDark) {
+        lerp(Color(0xFFEBD6FF), Color(0xFFD9B0FF), appearance.frosting)
+    } else {
+        lerp(Color(0xFF5516B8), Color(0xFF6D28D9), appearance.frosting)
+    }
+    val inactiveContentColor = if (isDark) {
+        lerp(Color.White, Color(0xFFC4C4CE), appearance.frosting)
+    } else {
+        lerp(Color(0xFF17171D), Color(0xFF51515C), appearance.frosting)
+    }
 
     Box(
         modifier = modifier
@@ -142,116 +140,54 @@ fun ZaikiNavPill(
         ) {
             val inset = 4.dp
             val tabWidth = (maxWidth - inset * 2) / tabCount
-            val tabWidthPx = with(LocalDensity.current) { tabWidth.toPx() }
-            val insetPx = with(LocalDensity.current) { inset.toPx() }
-
-            val scope = rememberCoroutineScope()
-            val haptics = LocalHapticFeedback.current
-            val currentOnNavigate by rememberUpdatedState(onNavigate)
-            val currentItems by rememberUpdatedState(items)
+            val state = rememberGlassTabsState(selectedIndex, tabCount, tabWidth)
             val barSource = rememberGlassSource()
-
-            var isHeld by remember { mutableStateOf(false) }
-            val capsulePosition = remember { Animatable(visualIndex(selectedIndex).toFloat()) }
-            val lift by animateFloatAsState(
-                targetValue = if (isHeld) 1f else 0f,
-                animationSpec = glassSpring(if (isHeld) 0.25f else 0.4f, 0.8f),
-                label = "zaikiNavLensLift"
+            val appearance = LocalGlassAppearance.current
+            val surface = rememberGlassSurface(
+                shape = capsuleShape,
+                fill = { listOf(barTint.copy(alpha = GlassMaterials.Bar.tintAlpha(appearance))) },
+                group = FloatingControls
             )
-
-            LaunchedEffect(selectedIndex, isHeld, isRtl) {
-                if (!isHeld) {
-                    capsulePosition.animateTo(
-                        targetValue = visualIndex(selectedIndex).toFloat(),
-                        animationSpec = glassSpring(0.4f, 0.8f)
-                    )
-                }
-            }
-
-            val capsuleOffset: Density.() -> IntOffset = {
-                IntOffset((insetPx + tabWidthPx * capsulePosition.value).roundToInt(), inset.roundToPx())
-            }
 
             // The bar and its labels are recorded together so the lens can bend the labels too.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .glassSource(barSource)
-                    .pointerInput(tabCount, tabWidthPx, isRtl) {
-                        fun follow(x: Float) {
-                            val target = ((x - insetPx) / tabWidthPx - 0.5f)
-                                .coerceIn(0f, (tabCount - 1).toFloat())
-                            scope.launch { capsulePosition.animateTo(target, glassSpring(0.2f, 0.85f)) }
-                        }
-
-                        fun tabAt(x: Float): Int =
-                            ((x - insetPx) / tabWidthPx).toInt().coerceIn(0, tabCount - 1)
-
-                        awaitEachGesture {
-                            val down = awaitFirstDown(
-                                requireUnconsumed = false,
-                                pass = PointerEventPass.Initial
-                            )
-                            var isDragging = false
-                            var hoveredTab = tabAt(down.position.x)
-                            isHeld = true
-                            follow(down.position.x)
-                            try {
-                                while (true) {
-                                    val change = awaitPointerEvent(PointerEventPass.Initial)
-                                        .changes.firstOrNull { it.id == down.id } ?: break
-                                    val x = change.position.x
-                                    if (!change.pressed) {
-                                        // A tap is left to the tab itself, so it stays a real tab.
-                                        if (isDragging) {
-                                            change.consume()
-                                            val index = visualIndex(tabAt(x))
-                                            currentItems.getOrNull(index)?.let { currentOnNavigate(it.route) }
-                                        }
-                                        break
-                                    }
-                                    if (abs(x - down.position.x) > viewConfiguration.touchSlop) {
-                                        isDragging = true
-                                    }
-                                    if (isDragging) {
-                                        change.consume()
-                                        follow(x)
-                                        val tab = tabAt(x)
-                                        if (tab != hoveredTab) {
-                                            hoveredTab = tab
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
-                                    }
-                                }
-                            } finally {
-                                isHeld = false
-                            }
-                        }
+                    .glassTabsDrag(state, inset, isInsideList = false) { index ->
+                        items.getOrNull(index)?.let { onNavigate(it.route) }
                     }
             ) {
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .shadow(
+                        .outerShadow(
                             elevation = if (isDark) 20.dp else 8.dp,
                             shape = capsuleShape,
                             ambientColor = Color.Black,
                             spotColor = Color.Black
                         )
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .glassMerge(surface)
                         .liquidGlass(
                             backdrop = backdrop,
                             shape = capsuleShape,
                             material = GlassMaterials.Bar,
-                            tint = barTint
+                            tint = barTint,
+                            surface = surface
                         )
                 )
 
                 Box(
                     modifier = Modifier
-                        .absoluteOffset(capsuleOffset)
-                        .size(width = tabWidth, height = 54.dp)
-                        .graphicsLayer { alpha = 1f - lift.coerceIn(0f, 1f) }
-                        .activeCapsule(isDark)
+                        .fillMaxSize()
+                        .padding(inset)
+                        .capsuleBounds(state)
+                        .graphicsLayer { alpha = 1f - state.lift.coerceIn(0f, 1f) }
+                        .activeCapsule(isDark, appearance)
                 )
 
                 Row(
@@ -272,38 +208,37 @@ fun ZaikiNavPill(
                             item = item,
                             isSelected = isSelected,
                             tint = tint,
-                            onClick = { onNavigate(item.route) },
+                            onClick = {
+                                state.choose(index)
+                                onNavigate(item.route)
+                            },
                             modifier = Modifier.weight(1f)
                         )
                     }
                 }
             }
 
-            // A sibling of the recorded bar, never a child: a lens cannot record itself.
-            val isLensVisible by remember { derivedStateOf { lift > 0.01f } }
-            if (isLensVisible) {
-                Box(
-                    modifier = Modifier
-                        .absoluteOffset(capsuleOffset)
-                        .liftedSize(
-                            rest = DpSize(tabWidth, 54.dp),
-                            lifted = DpSize(tabWidth + 16.dp, 70.dp)
-                        ) { lift }
-                        .graphicsLayer { alpha = lift.coerceIn(0f, 1f) }
-                        .liquidGlass(
-                            backdrop = backdrop + barSource,
-                            shape = capsuleShape,
-                            material = GlassMaterials.Lens,
-                            tint = colors.highlight
-                        )
-                )
-            }
+            GlassTabsLens(
+                state = state,
+                backdrop = backdrop + barSource,
+                inset = inset,
+                rest = DpSize(tabWidth, 54.dp),
+                lifted = DpSize(tabWidth + 16.dp, 70.dp)
+            )
         }
     }
 }
 
-/** Purple capsule under the selected tab, filled right up to its glowing ring. */
-private fun Modifier.activeCapsule(isDark: Boolean): Modifier = drawWithCache {
+/** Sizes and places the resting capsule where [state] says it is. */
+private fun Modifier.capsuleBounds(state: GlassTabsState): Modifier = layout { measurable, constraints ->
+    val bar = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+    val capsule = state.capsuleIn(bar).roundToIntRect()
+    val placeable = measurable.measure(Constraints.fixed(capsule.width, capsule.height))
+    layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(capsule.topLeft) }
+}
+
+/** Purple capsule under the selected tab. Its fill clears up with the bar, its glowing ring stays. */
+private fun Modifier.activeCapsule(isDark: Boolean, appearance: GlassAppearance): Modifier = drawWithCache {
     val fill = Brush.verticalGradient(
         colors = if (isDark) {
             listOf(Color(0xFF4B247B).copy(alpha = 0.94f), Color(0xFF391B60).copy(alpha = 0.96f))
@@ -316,7 +251,8 @@ private fun Modifier.activeCapsule(isDark: Boolean): Modifier = drawWithCache {
     )
     val strokePx = 1.4.dp.toPx()
     onDrawBehind {
-        drawRoundRect(brush = fill, cornerRadius = CornerRadius(size.height / 2f))
+        val fillAlpha = if (appearance.isGlassEnabled) lerp(0.3f, 1f, appearance.frosting) else 1f
+        drawRoundRect(brush = fill, cornerRadius = CornerRadius(size.height / 2f), alpha = fillAlpha)
         drawRoundRect(
             brush = ring,
             topLeft = Offset(strokePx / 2f, strokePx / 2f),
@@ -336,7 +272,7 @@ private fun NavTab(
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
-    val squish = rememberZaikiSquishController()
+    val bounceState = remember { ZaikiBounceState() }
 
     Column(
         modifier = modifier
@@ -347,10 +283,10 @@ private fun NavTab(
                 indication = null,
                 role = Role.Tab
             ) {
-                scope.launch { squish.triggerSquish() }
+                scope.launch { bounceState.bounce() }
                 onClick()
             }
-            .zaikiSquishLayer(squish),
+            .zaikiBounceLayer(bounceState),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {

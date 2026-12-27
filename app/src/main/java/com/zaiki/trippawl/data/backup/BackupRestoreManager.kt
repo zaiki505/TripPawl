@@ -6,11 +6,15 @@ import com.zaiki.trippawl.data.local.dao.RiderDao
 import com.zaiki.trippawl.data.local.dao.TripDao
 import com.zaiki.trippawl.data.local.entity.RiderEntity
 import com.zaiki.trippawl.data.local.entity.TripEntity
+import com.zaiki.trippawl.data.toJsonArray
+import com.zaiki.trippawl.data.toVehicleProfiles
 import com.zaiki.trippawl.domain.model.FuelEfficiencyUnit
 import com.zaiki.trippawl.domain.model.MaintenanceMarkupMode
 import com.zaiki.trippawl.domain.model.PricingSettings
 import com.zaiki.trippawl.domain.model.RecurrenceUnit
 import com.zaiki.trippawl.domain.model.Trip
+import com.zaiki.trippawl.domain.model.VehicleProfile
+import com.zaiki.trippawl.domain.model.plusMissing
 import com.zaiki.trippawl.domain.repository.SettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +32,7 @@ import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -493,8 +498,8 @@ class BackupRestoreManager @Inject constructor(
         // 1. Restore Settings if present
         root.optJSONObject("settings")?.let { settingsObj ->
             val currentSettings = settingsRepository.settingsFlow.first()
-            val restoredSettings = deserializeSettings(settingsObj, currentSettings)
-            settingsRepository.updateSettings(restoredSettings)
+            val restoredSettings = deserializeSettings(settingsObj, currentSettings, mode)
+            settingsRepository.updateSettings { restoredSettings }
             settingsRepository.setGlassFrost(restoredSettings.glassFrost)
         }
 
@@ -639,7 +644,8 @@ class BackupRestoreManager @Inject constructor(
                 recurrenceInterval = obj.optInt("recurrenceInterval", 1).coerceAtLeast(1),
                 recurrenceUnit = obj.optString("recurrenceUnit", RecurrenceUnit.NONE.name),
                 nextOccurrenceDate = obj.optLongOrNull("nextOccurrenceDate"),
-                recurrenceEndDate = obj.optLongOrNull("recurrenceEndDate")
+                recurrenceEndDate = obj.optLongOrNull("recurrenceEndDate"),
+                vehicleName = obj.optString("vehicleName", "")
             )
             tripDao.insertTrip(entity)
             restoredTripsCount++
@@ -696,6 +702,8 @@ class BackupRestoreManager @Inject constructor(
         put("vehicleMileageKmPerL", settings.vehicleMileageKmPerL)
         put("maintenanceMarkup", settings.maintenanceMarkup)
         put("maintenanceMarkupMode", settings.maintenanceMarkupMode.name)
+        put("savedVehicles", settings.effectiveVehicles.toJsonArray())
+        put("activeVehicleId", settings.activeVehicleId)
         put("autoDetectDriveBluetooth", settings.autoDetectDriveBluetooth)
         put("triggerBluetoothAddresses", JSONArray(settings.triggerBluetoothAddresses.toList()))
         put("triggerBluetoothNames", JSONArray(settings.triggerBluetoothNames.toList()))
@@ -704,7 +712,12 @@ class BackupRestoreManager @Inject constructor(
         put("glassFrost", settings.glassFrost.toDouble())
     }
 
-    private fun deserializeSettings(obj: JSONObject, fallback: PricingSettings): PricingSettings {
+    /** Settings that the backup does not hold stay as they are in [fallback]. */
+    private fun deserializeSettings(
+        obj: JSONObject,
+        fallback: PricingSettings,
+        mode: RestoreMode
+    ): PricingSettings {
         val unitName = obj.optString("fuelEfficiencyUnit", fallback.fuelEfficiencyUnit.name)
         val efficiencyUnit = runCatching { FuelEfficiencyUnit.valueOf(unitName) }
             .getOrDefault(fallback.fuelEfficiencyUnit)
@@ -727,7 +740,7 @@ class BackupRestoreManager @Inject constructor(
             }
         }
 
-        return PricingSettings(
+        val restored = fallback.copy(
             currencySymbol = obj.optString("currencySymbol", fallback.currencySymbol),
             vehicleName = obj.optString("vehicleName", fallback.vehicleName),
             preferredFuelType = obj.optString("preferredFuelType", fallback.preferredFuelType),
@@ -740,6 +753,8 @@ class BackupRestoreManager @Inject constructor(
             vehicleMileageKmPerL = obj.optDouble("vehicleMileageKmPerL", fallback.vehicleMileageKmPerL),
             maintenanceMarkup = obj.optDouble("maintenanceMarkup", fallback.maintenanceMarkup),
             maintenanceMarkupMode = markupMode,
+            savedVehicles = emptyList(),
+            activeVehicleId = VehicleProfile.DEFAULT_VEHICLE_ID,
             autoDetectDriveBluetooth = obj.optBoolean("autoDetectDriveBluetooth", fallback.autoDetectDriveBluetooth),
             triggerBluetoothAddresses = addresses,
             triggerBluetoothNames = names,
@@ -750,6 +765,18 @@ class BackupRestoreManager @Inject constructor(
             isDarkTheme = obj.optBoolean("isDarkTheme", fallback.isDarkTheme),
             glassFrost = obj.optDouble("glassFrost", fallback.glassFrost.toDouble()).toFloat()
         )
+
+        // Older backups hold only the car in use, so they never say which other cars to remove.
+        val listedCars = obj.optJSONArray("savedVehicles")?.toVehicleProfiles().orEmpty()
+        val backupCars = listedCars.ifEmpty { restored.effectiveVehicles }
+        val activeId = obj.optString("activeVehicleId")
+        val activeCar = backupCars.firstOrNull { it.id == activeId } ?: backupCars.first()
+        val cars = if (mode == RestoreMode.REPLACE_ALL && listedCars.isNotEmpty()) {
+            backupCars
+        } else {
+            backupCars.plusMissing(fallback.effectiveVehicles) { "car_${UUID.randomUUID()}" }
+        }
+        return restored.withVehicleProfile(activeCar).copy(savedVehicles = cars)
     }
 
     private fun serializeRiders(riders: List<RiderEntity>): JSONArray = JSONArray().apply {
@@ -800,6 +827,7 @@ class BackupRestoreManager @Inject constructor(
                     put("recurrenceUnit", trip.recurrenceUnit.name)
                     put("nextOccurrenceDate", trip.nextOccurrenceDate ?: JSONObject.NULL)
                     put("recurrenceEndDate", trip.recurrenceEndDate ?: JSONObject.NULL)
+                    put("vehicleName", trip.vehicleName)
                 }
             )
         }

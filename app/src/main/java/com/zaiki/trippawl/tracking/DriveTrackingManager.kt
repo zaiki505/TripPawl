@@ -23,12 +23,9 @@ import com.zaiki.trippawl.data.backup.BackupRestoreManager
 import com.zaiki.trippawl.data.local.dao.DriveLogDao
 import com.zaiki.trippawl.data.local.entity.DriveLogEntity
 import com.zaiki.trippawl.data.local.entity.DriveLogStatus
-import com.zaiki.trippawl.domain.model.GroupedTrip
-import com.zaiki.trippawl.domain.model.countLabel
 import com.zaiki.trippawl.domain.model.PricingSettings
 import com.zaiki.trippawl.domain.model.Rider
 import com.zaiki.trippawl.domain.model.Trip
-import com.zaiki.trippawl.domain.model.groupByTripSession
 import com.zaiki.trippawl.domain.repository.RiderRepository
 import com.zaiki.trippawl.domain.repository.SettingsRepository
 import com.zaiki.trippawl.domain.repository.TripRepository
@@ -90,7 +87,7 @@ data class DriveTrackingState(
  * Singleton manager coordinating automated background GPS trip logging,
  * combined Bluetooth + Speed threshold auto-start detection,
  * the "Who is riding with you today?" passenger prompt, trip-ended notifications,
- * owner/driver payment collection reminder notifications, and multi-passenger fare splitting.
+ * and multi-passenger fare splitting.
  */
 @Singleton
 class DriveTrackingManager @Inject constructor(
@@ -866,10 +863,10 @@ class DriveTrackingManager @Inject constructor(
             val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val channel = NotificationChannel(
                 CHANNEL_ID_DRIVE_ALERTS,
-                "TripPawl Driver Reminders & Trip Alerts",
+                "Trip alerts",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Notifications when a trip ends and reminders for the driver to collect pending carpool payments"
+                description = "Tells you when a recorded trip has ended"
                 enableVibration(true)
             }
             nm.createNotificationChannel(channel)
@@ -947,161 +944,10 @@ class DriveTrackingManager @Inject constructor(
         }
     }
 
-    /**
-     * Automatically checks if the owner/driver has pending uncollected payments and posts a polite
-     * driver reminder notification according to the configured reminder interval.
-     */
-    suspend fun checkAndPostAutomaticDriverCollectionReminder() {
-        val settings = settingsRepository.settingsFlow.first()
-        if (!settings.unpaidReminderEnabled) return
-
-        val now = System.currentTimeMillis()
-        val intervalMillis = settings.unpaidReminderInterval.millis
-        if (now - settings.lastUnpaidReminderTimestamp < intervalMillis) return
-
-        val allTrips = tripRepository.observeAllTrips().first()
-        val hasUnpaid = allTrips.any { !it.isPaid && !it.isWaived }
-        if (hasUnpaid) {
-            val count = sendUnpaidTripsNotificationAlert()
-            if (count > 0) {
-                settingsRepository.setLastUnpaidReminderTimestamp(now)
-            }
-        }
-    }
-
-    /**
-     * Posts a high-priority notification reminder for the OWNER / DRIVER reminding them that there are
-     * still pending carpool payments to collect across their trips.
-     */
-    suspend fun sendUnpaidTripsNotificationAlert(): Int {
-        ensureAlertNotificationChannel()
-        val settings = settingsRepository.settingsFlow.first()
-        val allTrips = tripRepository.observeAllTrips().first()
-        val unpaidTrips = allTrips.filter { !it.isPaid && !it.isWaived }
-        if (unpaidTrips.isEmpty()) return 0
-
-        val unpaidGroups = unpaidTrips.groupByTripSession()
-        val totalOutstanding = unpaidTrips.sumOf { it.calculatedFare }
-        val totalText = "${settings.currencySymbol} ${String.format(Locale.US, "%.2f", totalOutstanding)}"
-
-        val riderTotals = unpaidTrips
-            .groupBy { it.riderName }
-            .mapValues { (_, list) -> list.sumOf { it.calculatedFare } }
-            .entries
-            .sortedByDescending { it.value }
-
-        val shortSummary = "${countLabel(unpaidGroups.size, "unpaid trip")} from ${countLabel(riderTotals.size, "passenger")} · Tap to review"
-
-        val detailedLines = buildString {
-            appendLine("You have $totalText uncollected across ${countLabel(unpaidGroups.size, "trip")}:")
-            appendLine()
-            riderTotals.take(5).forEach { (name, amt) ->
-                val riderTripCount = unpaidTrips.count { it.riderName == name }
-                val tripLabel = if (riderTripCount == 1) "1 trip" else "$riderTripCount trips"
-                appendLine("  • $name — ${settings.currencySymbol} ${String.format(Locale.US, "%.2f", amt)} ($tripLabel)")
-            }
-            if (riderTotals.size > 5) {
-                appendLine("  • +${countLabel(riderTotals.size - 5, "more passenger")}")
-            }
-            appendLine()
-            append("Tap to open TripPawl and mark collected payments as Paid.")
-        }.trim()
-
-        runCatching {
-            val openIntent = Intent(appContext, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-            val pendingIntent = PendingIntent.getActivity(
-                appContext,
-                202,
-                openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-
-            val notification = NotificationCompat.Builder(appContext, CHANNEL_ID_DRIVE_ALERTS)
-                .setSmallIcon(android.R.drawable.ic_popup_reminder)
-                .setSubText("TripPawl · Payment Alert")
-                .setContentTitle("💸 Unpaid Fares Alert · $totalText")
-                .setContentText(shortSummary)
-                .setStyle(
-                    NotificationCompat.BigTextStyle()
-                        .setBigContentTitle("💸 Unpaid Fares Alert · $totalText")
-                        .bigText(detailedLines)
-                )
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_REMINDER)
-                .setAutoCancel(true)
-                .setContentIntent(pendingIntent)
-                .build()
-
-            val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            nm?.notify(NOTIFICATION_ID_UNPAID_ALERT, notification)
-        }
-
-        return unpaidGroups.size
-    }
-
-    /**
-     * Posts a high-priority driver reminder notification for a specific unpaid [GroupedTrip]
-     * reminding the owner/driver that payment for this trip still needs to be collected.
-     */
-    suspend fun sendUnpaidAlertForGroup(group: GroupedTrip): Boolean {
-        val unpaidShares = group.passengerShares.filter { !it.isPaid && !it.isWaived }
-        if (unpaidShares.isEmpty()) return false
-
-        ensureAlertNotificationChannel()
-        val settings = settingsRepository.settingsFlow.first()
-        val totalDue = unpaidShares.sumOf { it.calculatedFare }
-        val totalText = "${settings.currencySymbol} ${String.format(Locale.US, "%.2f", totalDue)}"
-
-        val detailedGroupLines = buildString {
-            appendLine("Uncollected fares for '${group.displayTitle}' (${String.format(Locale.US, "%.1f", group.distanceKm)} km):")
-            appendLine()
-            unpaidShares.forEach { share ->
-                appendLine("  • ${share.riderName} — ${settings.currencySymbol} ${String.format(Locale.US, "%.2f", share.calculatedFare)}")
-            }
-            appendLine()
-            append("Total Due: $totalText  ·  Tap to open TripPawl and mark Paid.")
-        }.trim()
-
-        runCatching {
-            val openIntent = Intent(appContext, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-            val pendingIntent = PendingIntent.getActivity(
-                appContext,
-                203,
-                openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-
-            val notification = NotificationCompat.Builder(appContext, CHANNEL_ID_DRIVE_ALERTS)
-                .setSmallIcon(android.R.drawable.ic_popup_reminder)
-                .setSubText("TripPawl · Trip Reminder")
-                .setContentTitle("💸 Collect $totalText · ${group.displayTitle}")
-                .setContentText("${countLabel(unpaidShares.size, "unpaid passenger")} · Tap to review & mark paid")
-                .setStyle(
-                    NotificationCompat.BigTextStyle()
-                        .setBigContentTitle("💸 Collect $totalText · ${group.displayTitle}")
-                        .bigText(detailedGroupLines)
-                )
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_REMINDER)
-                .setAutoCancel(true)
-                .setContentIntent(pendingIntent)
-                .build()
-
-            val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            nm?.notify(NOTIFICATION_ID_UNPAID_ALERT + group.primaryTripId.toInt(), notification)
-        }
-        return true
-    }
-
     companion object {
         const val MIN_DRIVE_LOG_DISTANCE_KM = 1.0
         const val CHANNEL_ID_DRIVE_ALERTS = "trippawl_drive_alerts_high"
         const val NOTIFICATION_ID_DRIVE_COMPLETED = 4202
-        const val NOTIFICATION_ID_UNPAID_ALERT = 4203
         const val EXTRA_OPEN_COMPLETED_SUMMARY = "extra_open_completed_summary"
     }
 }

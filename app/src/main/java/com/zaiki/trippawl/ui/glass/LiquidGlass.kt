@@ -42,8 +42,9 @@ import kotlin.math.ceil
 /**
  * How one kind of surface responds to the clear-to-frosted preference.
  *
- * Each pair runs from fully clear to fully frosted. The clear end is a floor, not zero, wherever
- * words can pass behind words: a sheet that is truly transparent cannot be read.
+ * Each pair runs from fully clear to fully frosted. Controls with a few words on them go almost
+ * fully clear, with just enough blur that a word behind them never reads as one of theirs. A sheet
+ * full of text needs more of both.
  *
  * @param lensDepth how far the bent rim reaches inwards, as a fraction of the shorter side.
  * @param lensDistance how far the rim displaces what is behind it, as a fraction of the shorter side.
@@ -59,20 +60,26 @@ data class GlassMaterial(
     val lensDistance: Float = 0.5f,
     val dispersion: Float = 0f,
     val solidAlpha: Float = 0.97f
-)
+) {
+    internal fun tintAlpha(appearance: GlassAppearance): Float =
+        if (appearance.isGlassEnabled) lerp(clearTint, frostedTint, appearance.frosting) else solidAlpha
+}
 
 object GlassMaterials {
     val Bar = GlassMaterial(
-        clearBlur = 7.dp, frostedBlur = 26.dp, clearTint = 0.64f, frostedTint = 0.84f
+        clearBlur = 3.dp, frostedBlur = 26.dp, clearTint = 0.2f, frostedTint = 0.84f,
+        lensDepth = 0.2f, lensDistance = 0.35f, dispersion = 0.04f
     )
     val FloatingAction = GlassMaterial(
-        clearBlur = 1.dp, frostedBlur = 14.dp, clearTint = 0.8f, frostedTint = 0.92f
+        clearBlur = 0.dp, frostedBlur = 14.dp, clearTint = 0.8f, frostedTint = 0.92f
     )
     val FloatingControl = GlassMaterial(
-        clearBlur = 2.dp, frostedBlur = 18.dp, clearTint = 0.45f, frostedTint = 0.85f
+        clearBlur = 2.dp, frostedBlur = 18.dp, clearTint = 0.2f, frostedTint = 0.85f
     )
+
+    /** Sheets, dialogs and menus. Mostly text, so they stay well tinted even at their clearest. */
     val Sheet = GlassMaterial(
-        clearBlur = 18.dp, frostedBlur = 40.dp, clearTint = 0.76f, frostedTint = 0.95f
+        clearBlur = 16.dp, frostedBlur = 40.dp, clearTint = 0.8f, frostedTint = 0.97f
     )
 
     /**
@@ -81,9 +88,9 @@ object GlassMaterials {
      * 10 ms per scrolled frame.
      */
     val Card = GlassMaterial(
-        clearBlur = 0.dp, frostedBlur = 0.dp, clearTint = 0.14f, frostedTint = 0.44f, solidAlpha = 0.44f
+        clearBlur = 0.dp, frostedBlur = 0.dp, clearTint = 0.03f, frostedTint = 0.44f, solidAlpha = 0.44f
     )
-    val CardLight = Card.copy(clearTint = 0.45f, frostedTint = 0.86f, solidAlpha = 0.86f)
+    val CardLight = Card.copy(clearTint = 0.15f, frostedTint = 0.86f, solidAlpha = 0.86f)
 
     /** The clear lens a moving control lifts into while a finger holds it. */
     val Lens = GlassMaterial(
@@ -92,12 +99,15 @@ object GlassMaterials {
     )
 }
 
-private val MaxLensDepth = 20.dp
-private val MaxLensDistance = 60.dp
+internal val MaxLensDepth = 20.dp
+internal val MaxLensDistance = 60.dp
 
 /** Blur wide enough to hide that the backdrop behind it was rendered at [ReducedScale]. */
 private val ReducedScaleBlur = 6.dp
 private const val ReducedScale = 0.4f
+
+/** Share of the milky top sheen that is left on fully clear glass. */
+internal const val ClearSheen = 0.3f
 
 /**
  * Draws a glass surface behind this content: the [backdrop] blurred and bent at the rim, a [tint]
@@ -105,6 +115,8 @@ private const val ReducedScale = 0.4f
  *
  * With a null [backdrop] only the tint and rim are drawn. That is what glass nested in glass should
  * use, because a second lens on top of the first only looks muddy.
+ *
+ * @param surface set for a control that can merge with another, which then draws the rim for both.
  */
 @Composable
 fun Modifier.liquidGlass(
@@ -112,13 +124,15 @@ fun Modifier.liquidGlass(
     shape: Shape,
     material: GlassMaterial,
     tint: Color,
-    accent: Color = Color.Unspecified
+    accent: Color = Color.Unspecified,
+    surface: GlassSurface? = null
 ): Modifier = this then LiquidGlassElement(
     backdrop = backdrop,
     shape = shape,
     material = material,
     tint = tint,
     accent = accent,
+    surface = surface,
     isDark = ZaikiThemeTokens.colors.isDark,
     appearance = LocalGlassAppearance.current
 )
@@ -129,16 +143,27 @@ fun Modifier.liquidGlass(
 @Composable
 fun Modifier.glassEdge(shape: Shape, accent: Color = Color.Unspecified): Modifier {
     val isDark = ZaikiThemeTokens.colors.isDark
-    return drawWithCache {
-        val outline = shape.createOutline(size, layoutDirection, this)
-        val path = Path().apply { addOutline(outline) }
-        val rim = rimBrush(size, isDark, accent)
-        val sheen = sheenBrush(size, isDark, accent)
-        onDrawWithContent {
-            clipPath(path) { drawRect(sheen) }
-            drawContent()
-            drawRim(path, rim)
-        }
+    return edge(shape, rimColors(isDark, accent), sheenAlpha(isDark, accent)) { true }
+}
+
+/** The same for a button that can merge with others, which then draw one rim together. */
+@Composable
+internal fun Modifier.surfaceEdge(surface: GlassSurface, sheenAlpha: Float): Modifier =
+    edge(surface.shape, surface.rim, sheenAlpha) { !surface.isMerging && !surface.isTakenOver }
+
+private fun Modifier.edge(
+    shape: Shape,
+    rimColors: List<Color>,
+    sheenAlpha: Float,
+    hasRim: () -> Boolean
+): Modifier = drawWithCache {
+    val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
+    val rim = diagonal(size, rimColors)
+    val sheen = sheenBrush(size, sheenAlpha)
+    onDrawWithContent {
+        clipPath(path) { drawRect(sheen) }
+        drawContent()
+        if (hasRim()) drawRim(path, rim)
     }
 }
 
@@ -163,6 +188,7 @@ private data class LiquidGlassElement(
     val material: GlassMaterial,
     val tint: Color,
     val accent: Color,
+    val surface: GlassSurface?,
     val isDark: Boolean,
     val appearance: GlassAppearance
 ) : ModifierNodeElement<LiquidGlassNode>() {
@@ -224,27 +250,24 @@ private class LiquidGlassNode(
         prepareShape()
 
         val material = spec.material
-        val frost = spec.appearance.frost.coerceIn(0f, 1f)
+        val frosting = spec.appearance.frosting
         val isGlass = spec.appearance.isGlassEnabled
 
         clipPath(path) {
-            if (isGlass) drawBackdrop(material, frost)
-            val alpha = if (isGlass) {
-                lerp(material.clearTint, material.frostedTint, frost)
-            } else {
-                material.solidAlpha
-            }
-            drawRect(spec.tint.copy(alpha = alpha))
-            sheen?.let { drawRect(it) }
+            if (isGlass) drawBackdrop(material, frosting)
+            drawRect(spec.tint.copy(alpha = material.tintAlpha(spec.appearance)))
+            sheen?.let { drawRect(it, alpha = if (isGlass) lerp(ClearSheen, 1f, frosting) else 1f) }
         }
         drawContent()
-        rim?.let { drawRim(path, it) }
+        if (spec.surface?.isMerging != true) rim?.let { drawRim(path, it) }
     }
 
-    private fun DrawScope.drawBackdrop(material: GlassMaterial, frost: Float) {
+    private fun DrawScope.drawBackdrop(material: GlassMaterial, frosting: Float) {
         val sources = spec.backdrop?.sources ?: return
         val target = layer ?: return
-        val blurRadius = lerp(material.clearBlur.toPx(), material.frostedBlur.toPx(), frost)
+        // Only read so that a new version draws this surface again.
+        spec.appearance.backdropVersion
+        val blurRadius = lerp(material.clearBlur.toPx(), material.frostedBlur.toPx(), frosting)
         val renderScale = if (blurRadius >= ReducedScaleBlur.toPx()) ReducedScale else 1f
         val renderSize = IntSize(
             ceil(size.width * renderScale).toInt(),
@@ -290,48 +313,50 @@ private class LiquidGlassNode(
         outline = spec.shape.createOutline(size, layoutDirection, this)
         path.rewind()
         path.addOutline(outline)
-        rim = rimBrush(size, spec.isDark, spec.accent)
-        sheen = sheenBrush(size, spec.isDark, spec.accent)
+        rim = diagonal(size, rimColors(spec.isDark, spec.accent))
+        sheen = sheenBrush(size, sheenAlpha(spec.isDark, spec.accent))
     }
 }
 
 /** Bright where light enters at the top left, almost gone midway, and lit again where it leaves. */
-private fun rimBrush(size: Size, isDark: Boolean, accent: Color): Brush {
-    val colors = when {
-        accent != Color.Unspecified -> listOf(
-            accent.copy(alpha = 0.85f),
-            accent.copy(alpha = 0.28f),
-            accent.copy(alpha = 0.55f)
-        )
-        isDark -> listOf(
-            Color.White.copy(alpha = 0.40f),
-            Color.White.copy(alpha = 0.07f),
-            Color.White.copy(alpha = 0.20f)
-        )
-        else -> listOf(
-            Color.White,
-            Color.Black.copy(alpha = 0.10f),
-            Color.Black.copy(alpha = 0.16f)
-        )
-    }
-    return Brush.linearGradient(colors, start = Offset.Zero, end = Offset(size.width, size.height))
-}
-
-/** Strong only on neutral light glass. On coloured glass it would wash out the white label. */
-private fun sheenBrush(size: Size, isDark: Boolean, accent: Color): Brush {
-    val isNeutralLight = !isDark && accent == Color.Unspecified
-    return Brush.verticalGradient(
-        colors = listOf(
-            Color.White.copy(alpha = if (isNeutralLight) 0.35f else 0.07f),
-            Color.White.copy(alpha = 0f)
-        ),
-        endY = size.height * 0.55f
+internal fun rimColors(isDark: Boolean, accent: Color): List<Color> = when {
+    accent != Color.Unspecified -> listOf(
+        accent.copy(alpha = 0.85f),
+        accent.copy(alpha = 0.28f),
+        accent.copy(alpha = 0.55f)
+    )
+    isDark -> listOf(
+        Color.White.copy(alpha = 0.40f),
+        Color.White.copy(alpha = 0.07f),
+        Color.White.copy(alpha = 0.20f)
+    )
+    else -> listOf(
+        Color.White,
+        Color.Black.copy(alpha = 0.10f),
+        Color.Black.copy(alpha = 0.16f)
     )
 }
+
+private fun diagonal(size: Size, colors: List<Color>): Brush =
+    Brush.linearGradient(colors, start = Offset.Zero, end = Offset(size.width, size.height))
+
+/** Strong only on neutral light glass. On coloured glass it would wash out the white label. */
+internal fun sheenAlpha(isDark: Boolean, accent: Color): Float =
+    if (!isDark && accent == Color.Unspecified) 0.35f else 0.07f
+
+/** How far down a surface its sheen reaches. */
+private const val SheenReach = 0.55f
+
+private fun sheenBrush(size: Size, alpha: Float): Brush = Brush.verticalGradient(
+    colors = listOf(Color.White.copy(alpha = alpha), Color.White.copy(alpha = 0f)),
+    endY = size.height * SheenReach
+)
+
+internal val RimWidth = 1.1.dp
 
 /** Clipped to the shape, so only the inner half of the stroke shows and the edge stays crisp. */
 private fun DrawScope.drawRim(path: Path, brush: Brush) {
     clipPath(path) {
-        drawPath(path = path, brush = brush, style = Stroke(width = 2.2.dp.toPx()))
+        drawPath(path = path, brush = brush, style = Stroke(width = RimWidth.toPx() * 2))
     }
 }

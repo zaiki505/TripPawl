@@ -1,5 +1,7 @@
 package com.zaiki.trippawl.ui.glass
 
+import android.os.Build
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,7 +10,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -20,23 +24,33 @@ import androidx.compose.material3.SheetState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import com.zaiki.trippawl.ui.theme.ZaikiRadii
 import com.zaiki.trippawl.ui.theme.ZaikiThemeTokens
+import kotlin.math.abs
 
 private val SheetShape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
+
+/** Smallest gap between the status bar and a fully raised sheet. */
+private val SheetTopGap = 8.dp
 
 /**
  * Matches the sheet window's status and navigation bar icons to the app theme.
@@ -75,6 +89,11 @@ fun ZaikiGlassSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
+        // Limits how tall the sheet can get, so a long one or an open keyboard never pushes it under
+        // the clock. Its content scrolls or shrinks instead.
+        modifier = Modifier
+            .statusBarsPadding()
+            .padding(top = SheetTopGap),
         sheetState = sheetState,
         shape = SheetShape,
         containerColor = Color.Transparent,
@@ -157,17 +176,56 @@ fun Modifier.glassDialogSurface(shape: Shape, accent: Color = Color.Unspecified)
         accent = accent
     ).clip(shape)
 
+private val MenuBounceRoom = 8.dp
+
+/**
+ * Springs a menu open. It only overshoots in height, because extra room at the sides would push it out
+ * of line with the button that opened it.
+ */
+private fun Modifier.menuPop(): Modifier = composed {
+    val openness = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { openness.animateTo(1f, glassSpring(0.35f, 0.5f)) }
+    graphicsLayer {
+        scaleX = 1f - 0.2f * abs(1f - openness.value)
+        scaleY = 1f - 0.3f * (1f - openness.value)
+    }
+}
+
+/** Menu made of glass that flows out of the button marked with [source]. */
 @Composable
 fun ZaikiGlassDropdownMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
+    source: GlassMenuSource,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        LiquidMenu(expanded, onDismissRequest, source, content)
+    } else {
+        PoppingMenu(expanded, onDismissRequest, content)
+    }
+}
+
+/** For devices without shaders, which cannot draw two shapes flowing together. */
+@Composable
+private fun PoppingMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val scrollState = rememberScrollState()
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        modifier = Modifier.glassDialogSurface(ZaikiRadii.Card),
-        shape = ZaikiRadii.Card,
+        offset = DpOffset(x = 0.dp, y = -MenuBounceRoom),
+        modifier = Modifier
+            .padding(vertical = MenuBounceRoom)
+            .menuPop()
+            .glassDialogSurface(ZaikiRadii.Card)
+            .blurredScrollEdges(scrollState),
+        scrollState = scrollState,
+        // The menu clips to this shape. A rectangle with room to spare lets the glass overshoot.
+        shape = RectangleShape,
         containerColor = Color.Transparent,
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,

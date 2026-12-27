@@ -7,7 +7,6 @@ import androidx.annotation.StyleRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +27,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -41,7 +39,6 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
@@ -84,13 +81,21 @@ import com.zaiki.trippawl.ui.components.ZaikiFilterChip
 import com.zaiki.trippawl.ui.components.ZaikiFormField
 import com.zaiki.trippawl.ui.components.ZaikiFormStatusBanner
 import com.zaiki.trippawl.ui.components.ZaikiHairlineDivider
+import com.zaiki.trippawl.ui.components.ZaikiIconButton
 import com.zaiki.trippawl.ui.components.ZaikiPrimaryButton
 import com.zaiki.trippawl.ui.components.ZaikiSecondaryButton
+import com.zaiki.trippawl.ui.components.ZaikiSheetCloseButton
 import com.zaiki.trippawl.ui.components.zaikiSquishClickable
 import com.zaiki.trippawl.ui.dashboard.formatDecimal
-import com.zaiki.trippawl.ui.dashboard.formatMoney
+import com.zaiki.trippawl.domain.model.formatMoney
+import com.zaiki.trippawl.ui.glass.KeepFocusOffScrollEdges
 import com.zaiki.trippawl.ui.glass.ZaikiGlassDropdownMenu
 import com.zaiki.trippawl.ui.glass.ZaikiGlassSheet
+import com.zaiki.trippawl.ui.glass.blurredScrollEdges
+import com.zaiki.trippawl.ui.glass.glassMenuSource
+import com.zaiki.trippawl.ui.glass.glassSurface
+import com.zaiki.trippawl.ui.glass.rememberGlassMenuSource
+import com.zaiki.trippawl.ui.glass.rememberOutlinedSurface
 import com.zaiki.trippawl.ui.theme.ZaikiDimens
 import com.zaiki.trippawl.ui.theme.ZaikiRadii
 import com.zaiki.trippawl.ui.theme.ZaikiThemeTokens
@@ -242,22 +247,7 @@ private fun LogTripFormContent(
                 color = colors.textPrimary,
                 fontWeight = FontWeight.ExtraBold
             )
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .zaikiSquishClickable(onClick = onClose)
-                    .clip(ZaikiRadii.Button)
-                    .background(colors.surfaceChip)
-                    .border(BorderStroke(1.dp, colors.borderChip), ZaikiRadii.Button),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Close",
-                    tint = colors.textPrimary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+            ZaikiSheetCloseButton(onClick = onClose)
         }
 
         // 2. "YOU'LL COLLECT" Live Banner Strip
@@ -321,23 +311,28 @@ private fun LogTripFormContent(
                 .heightIn(min = 320.dp, max = 470.dp),
             verticalAlignment = Alignment.Top
         ) { pageIndex ->
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = ZaikiDimens.ScreenHorizontal, vertical = 4.dp)
-            ) {
-                when (pageIndex) {
-                    0 -> Step1DetailsCard(uiState = uiState, viewModel = viewModel)
-                    1 -> Step2FuelCard(uiState = uiState, viewModel = viewModel, currency = currency)
-                    2 -> Step3SplitCard(uiState = uiState, viewModel = viewModel, currency = currency)
-                    3 -> Step4ReviewCard(
-                        uiState = uiState,
-                        viewModel = viewModel,
-                        currency = currency,
-                        isEditing = isEditing,
-                        onDeleted = onFinished
-                    )
+            KeepFocusOffScrollEdges {
+                val stepScroll = rememberScrollState()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .blurredScrollEdges(stepScroll)
+                        .verticalScroll(stepScroll)
+                        .padding(horizontal = ZaikiDimens.ScreenHorizontal)
+                        .padding(top = 4.dp, bottom = 24.dp)
+                ) {
+                    when (pageIndex) {
+                        0 -> Step1DetailsCard(uiState = uiState, viewModel = viewModel)
+                        1 -> Step2FuelCard(uiState = uiState, viewModel = viewModel, currency = currency)
+                        2 -> Step3SplitCard(uiState = uiState, viewModel = viewModel, currency = currency)
+                        3 -> Step4ReviewCard(
+                            uiState = uiState,
+                            viewModel = viewModel,
+                            currency = currency,
+                            isEditing = isEditing,
+                            onDeleted = onFinished
+                        )
+                    }
                 }
             }
         }
@@ -557,7 +552,7 @@ private fun Step1DetailsCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .zaikiSquishClickable {
+                        .zaikiSquishClickable(lightShape = ZaikiRadii.InputField) {
                             val cal = Calendar.getInstance().apply {
                                 timeInMillis = uiState.form.tripDateMillis
                             }
@@ -889,7 +884,9 @@ private fun Step2FuelCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .zaikiSquishClickable { showTollParkingOverrides = !showTollParkingOverrides }
+                .zaikiSquishClickable(lightShape = ZaikiRadii.InputField) {
+                    showTollParkingOverrides = !showTollParkingOverrides
+                }
                 .semantics { stateDescription = if (showTollParkingOverrides) "Expanded" else "Collapsed" }
                 .clip(ZaikiRadii.InputField)
                 .background(colors.surfaceChip)
@@ -1486,14 +1483,18 @@ private fun PaymentToggleOption(
     val borderColor = if (selected) activeColor else colors.borderChip
     val bgColor = if (selected) activeColor.copy(alpha = 0.14f) else colors.surfaceChip
     val textColor = if (selected) activeColor else colors.textMuted
+    val surface = rememberOutlinedSurface(ZaikiRadii.Button, fill = bgColor, border = borderColor)
 
     Box(
         modifier = modifier
-            .zaikiSquishClickable(role = Role.RadioButton, onClick = onClick)
+            .zaikiSquishClickable(
+                role = Role.RadioButton,
+                lightShape = ZaikiRadii.Button,
+                surface = surface,
+                onClick = onClick
+            )
             .semantics { this.selected = selected }
-            .clip(ZaikiRadii.Button)
-            .background(bgColor)
-            .border(BorderStroke(1.dp, borderColor), ZaikiRadii.Button)
+            .glassSurface(surface)
             .padding(vertical = 11.dp, horizontal = 12.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1667,18 +1668,14 @@ private fun StepperButton(
     onClick: () -> Unit
 ) {
     val colors = ZaikiThemeTokens.colors
-    IconButton(
+    ZaikiIconButton(
+        icon = icon,
+        description = description,
+        tint = if (enabled) colors.textPrimary else colors.textFaint,
         onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.size(RepeatControlHeight)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = description,
-            tint = if (enabled) colors.textPrimary else colors.textFaint,
-            modifier = Modifier.size(18.dp)
-        )
-    }
+        touchSize = RepeatControlHeight,
+        enabled = enabled
+    )
 }
 
 @Composable
@@ -1690,6 +1687,8 @@ private fun RecurrenceUnitPicker(
 ) {
     val colors = ZaikiThemeTokens.colors
     var isExpanded by remember { mutableStateOf(false) }
+    val surface = rememberOutlinedSurface(ZaikiRadii.InputField, fill = colors.inputFill, border = colors.borderChip)
+    val menuSource = rememberGlassMenuSource(surface)
     fun nameOf(option: RecurrenceUnit) = if (isSingular) option.singular else option.plural
 
     Box(modifier = modifier) {
@@ -1697,10 +1696,9 @@ private fun RecurrenceUnitPicker(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(RepeatControlHeight)
-                .clip(ZaikiRadii.InputField)
-                .background(colors.inputFill)
-                .border(BorderStroke(1.dp, colors.borderChip), ZaikiRadii.InputField)
-                .clickable(role = Role.DropdownList) { isExpanded = true }
+                .glassMenuSource(menuSource)
+                .zaikiSquishClickable(role = Role.DropdownList, lightShape = ZaikiRadii.InputField) { isExpanded = true }
+                .glassSurface(surface)
                 .padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -1719,6 +1717,7 @@ private fun RecurrenceUnitPicker(
         }
         ZaikiGlassDropdownMenu(
             expanded = isExpanded,
+            source = menuSource,
             onDismissRequest = { isExpanded = false }
         ) {
             RecurrenceUnit.entries.filter { it != RecurrenceUnit.NONE }.forEach { option ->

@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.zaiki.trippawl.domain.usecase.PaymentChange
 import com.zaiki.trippawl.ui.glass.ZaikiGlassAlertDialog
+import com.zaiki.trippawl.ui.glass.blurredScrollEdges
 import com.zaiki.trippawl.ui.theme.ZaikiRadii
 import com.zaiki.trippawl.ui.theme.ZaikiThemeTokens
 import kotlinx.coroutines.delay
@@ -67,11 +68,12 @@ fun ZaikiConfirmDialog(
             )
         },
         text = {
+            val scrollState = rememberScrollState()
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.textBody,
-                modifier = Modifier.verticalScroll(rememberScrollState())
+                modifier = Modifier.blurredScrollEdges(scrollState).verticalScroll(scrollState)
             )
         },
         confirmButton = {

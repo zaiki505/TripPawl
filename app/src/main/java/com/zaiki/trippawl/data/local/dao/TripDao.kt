@@ -81,6 +81,10 @@ interface TripDao {
     @Query("SELECT * FROM trips WHERE isRecurring = 1 AND nextOccurrenceDate IS NOT NULL AND nextOccurrenceDate <= :nowMillis ORDER BY nextOccurrenceDate ASC, id ASC")
     suspend fun getDueRecurringTripsWithRider(nowMillis: Long): List<TripWithRider>
 
+    /** Null when no trip repeats. */
+    @Query("SELECT MIN(nextOccurrenceDate) FROM trips WHERE isRecurring = 1")
+    fun observeNextOccurrenceDate(): Flow<Long?>
+
     @Transaction
     @Query("SELECT * FROM trips ORDER BY id ASC")
     suspend fun getAllTripsWithRiderOnce(): List<TripWithRider>

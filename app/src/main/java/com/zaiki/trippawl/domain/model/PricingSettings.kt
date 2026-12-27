@@ -28,8 +28,6 @@ enum class UnpaidReminderInterval(val days: Int, val label: String) {
     DAYS_30(30, "30 Days"),
     WEEKS_14(98, "14 Weeks");
 
-    val millis: Long get() = days.toLong() * 24L * 60L * 60L * 1000L
-
     companion object {
         fun fromDays(days: Int): UnpaidReminderInterval =
             entries.firstOrNull { it.days == days } ?: DAYS_7
@@ -66,6 +64,21 @@ data class VehicleProfile(
     companion object {
         const val DEFAULT_VEHICLE_ID = "car_default"
     }
+}
+
+/**
+ * Adds the cars of [others] that are not here yet. Trips record a car by its name, so the name decides
+ * that. Every phone calls its first car by the same id, so a clashing id is replaced with [newId].
+ */
+fun List<VehicleProfile>.plusMissing(
+    others: List<VehicleProfile>,
+    newId: () -> String
+): List<VehicleProfile> {
+    val names = map { it.name.trim().lowercase() }.toSet()
+    val ids = map { it.id }.toSet()
+    return this + others
+        .filterNot { it.name.trim().lowercase() in names }
+        .map { if (it.id in ids) it.copy(id = newId()) else it }
 }
 
 /**
@@ -135,6 +148,20 @@ data class PricingSettings(
         maintenanceMarkupMode = profile.maintenanceMarkupMode,
         activeVehicleId = profile.id
     )
+
+    /** Adds a car that starts as a copy of the current one, and switches to it. */
+    fun withNewVehicle(id: String): PricingSettings {
+        val vehicles = effectiveVehicles
+        val added = activeVehicleProfile.copy(id = id, name = "Car ${vehicles.size + 1}")
+        return withVehicleProfile(added).copy(savedVehicles = vehicles + added)
+    }
+
+    /** Removes the current car and switches to the first one left. The last car always stays. */
+    fun withoutActiveVehicle(): PricingSettings {
+        val remaining = effectiveVehicles.filterNot { it.id == activeVehicleProfile.id }
+        val next = remaining.firstOrNull() ?: return this
+        return withVehicleProfile(next).copy(savedVehicles = remaining)
+    }
 
     /**
      * Effective fuel cost rate per kilometer:

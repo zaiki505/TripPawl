@@ -1,9 +1,16 @@
 package com.zaiki.trippawl.ui.navigation
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -29,6 +36,8 @@ import com.zaiki.trippawl.ui.dashboard.DashboardScreen
 import com.zaiki.trippawl.ui.dashboard.DashboardViewModel
 import com.zaiki.trippawl.ui.glass.GlassBackdrop
 import com.zaiki.trippawl.ui.glass.LocalScreenBackdrop
+import com.zaiki.trippawl.ui.glass.ScrollEdge
+import com.zaiki.trippawl.ui.glass.ScrollEdgeSide
 import com.zaiki.trippawl.ui.glass.glassSource
 import com.zaiki.trippawl.ui.glass.rememberGlassSource
 import com.zaiki.trippawl.ui.history.TripHistoryScreen
@@ -40,6 +49,7 @@ import com.zaiki.trippawl.ui.riders.RiderSummaryScreen
 import com.zaiki.trippawl.ui.riders.RiderSummaryViewModel
 import com.zaiki.trippawl.ui.settings.SettingsScreen
 import com.zaiki.trippawl.ui.settings.SettingsViewModel
+import com.zaiki.trippawl.ui.theme.ZaikiDimens
 
 private data class ActiveTripSheetRequest(
     val tripId: Long? = null,
@@ -98,6 +108,7 @@ fun TripPawlNavHost(
         }
     }
 
+    val pageTransition = rememberPageTransition()
     val screenSource = rememberGlassSource()
     val screenBackdrop = remember(screenSource) { GlassBackdrop(listOf(screenSource)) }
 
@@ -110,77 +121,93 @@ fun TripPawlNavHost(
                     .glassSource(screenSource)
             ) {
                 ZaikiAuroraBackground(modifier = Modifier.fillMaxSize()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .statusBarsPadding()
+                    NavHost(
+                        navController = navController,
+                        startDestination = Screen.Dashboard.route,
+                        modifier = Modifier.fillMaxSize(),
+                        enterTransition = pageTransition::enter,
+                        exitTransition = pageTransition::exit
                     ) {
-                        NavHost(
-                            navController = navController,
-                            startDestination = Screen.Dashboard.route,
-                            modifier = Modifier.fillMaxSize()
+                        composable(route = Screen.Dashboard.route) {
+                            val viewModel: DashboardViewModel = hiltViewModel()
+                            DashboardScreen(
+                                viewModel = viewModel,
+                                onLogNewTripClick = openLogNewTripSheet,
+                                onEditTripClick = openEditTripSheet,
+                                onViewAllTripsClick = {
+                                    navigateToTab(Screen.TripHistory.route)
+                                },
+                                onViewRidersClick = {
+                                    navigateToTab(Screen.RiderSummary.route)
+                                }
+                            )
+                        }
+
+                        composable(
+                            route = Screen.LogTrip.route,
+                            arguments = listOf(
+                                navArgument("tripId") {
+                                    type = NavType.LongType
+                                    defaultValue = 0L
+                                }
+                            )
                         ) {
-                            composable(route = Screen.Dashboard.route) {
-                                val viewModel: DashboardViewModel = hiltViewModel()
-                                DashboardScreen(
-                                    viewModel = viewModel,
-                                    onLogNewTripClick = openLogNewTripSheet,
-                                    onEditTripClick = openEditTripSheet,
-                                    onViewAllTripsClick = {
-                                        navigateToTab(Screen.TripHistory.route)
-                                    },
-                                    onViewRidersClick = {
-                                        navigateToTab(Screen.RiderSummary.route)
-                                    }
-                                )
-                            }
+                            val viewModel: LogTripViewModel = hiltViewModel()
+                            LogTripScreen(
+                                viewModel = viewModel,
+                                onNavigateBack = { navController.popBackStack() },
+                                modifier = Modifier
+                                    .statusBarsPadding()
+                                    .navigationBarsPadding()
+                            )
+                        }
 
-                            composable(
-                                route = Screen.LogTrip.route,
-                                arguments = listOf(
-                                    navArgument("tripId") {
-                                        type = NavType.LongType
-                                        defaultValue = 0L
-                                    }
-                                )
-                            ) {
-                                val viewModel: LogTripViewModel = hiltViewModel()
-                                LogTripScreen(
-                                    viewModel = viewModel,
-                                    onNavigateBack = { navController.popBackStack() },
-                                    modifier = Modifier.navigationBarsPadding()
-                                )
-                            }
+                        composable(route = Screen.TripHistory.route) {
+                            val viewModel: TripHistoryViewModel = hiltViewModel()
+                            TripHistoryScreen(
+                                viewModel = viewModel,
+                                onEditTrip = openEditTripSheet,
+                                onLogNewTripClick = openLogNewTripSheet
+                            )
+                        }
 
-                            composable(route = Screen.TripHistory.route) {
-                                val viewModel: TripHistoryViewModel = hiltViewModel()
-                                TripHistoryScreen(
-                                    viewModel = viewModel,
-                                    onEditTrip = openEditTripSheet,
-                                    onLogNewTripClick = openLogNewTripSheet
-                                )
-                            }
+                        composable(route = Screen.RiderSummary.route) {
+                            val viewModel: RiderSummaryViewModel = hiltViewModel()
+                            RiderSummaryScreen(
+                                viewModel = viewModel,
+                                onLogNewTripClick = openLogNewTripSheet,
+                                onEditTripClick = openEditTripSheet
+                            )
+                        }
 
-                            composable(route = Screen.RiderSummary.route) {
-                                val viewModel: RiderSummaryViewModel = hiltViewModel()
-                                RiderSummaryScreen(
-                                    viewModel = viewModel,
-                                    onLogNewTripClick = openLogNewTripSheet,
-                                    onEditTripClick = openEditTripSheet
-                                )
-                            }
-
-                            composable(route = Screen.Settings.route) {
-                                val viewModel: SettingsViewModel = hiltViewModel()
-                                SettingsScreen(viewModel = viewModel)
-                            }
+                        composable(route = Screen.Settings.route) {
+                            val viewModel: SettingsViewModel = hiltViewModel()
+                            SettingsScreen(viewModel = viewModel)
                         }
                     }
                 }
             }
 
-            // 2. Floating Liquid Glass Navigation Bar
+            // 2. Floating Liquid Glass Navigation Bar, with the page blurring away at both screen edges
             if (showBottomPill) {
+                ScrollEdge(
+                    backdrop = screenBackdrop,
+                    side = ScrollEdgeSide.Top,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .windowInsetsTopHeight(WindowInsets.statusBars.add(WindowInsets(top = ZaikiDimens.ScrollEdgeTop)))
+                )
+                ScrollEdge(
+                    backdrop = screenBackdrop,
+                    side = ScrollEdgeSide.Bottom,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .windowInsetsBottomHeight(
+                            WindowInsets.navigationBars.add(WindowInsets(bottom = ZaikiDimens.ScrollEdgeBottom))
+                        )
+                )
                 ZaikiNavPill(
                     items = Screen.bottomNavItems,
                     currentRoute = currentRoute,

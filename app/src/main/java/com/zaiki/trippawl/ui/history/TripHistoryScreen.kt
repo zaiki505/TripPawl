@@ -3,7 +3,6 @@ package com.zaiki.trippawl.ui.history
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -41,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
@@ -67,15 +66,18 @@ import com.zaiki.trippawl.ui.components.ZaikiSectionHeader
 import com.zaiki.trippawl.ui.components.ZaikiStatusToast
 import com.zaiki.trippawl.ui.components.ZaikiTagCategory
 import com.zaiki.trippawl.ui.components.ZaikiTagPill
+import com.zaiki.trippawl.ui.components.shareText
+import com.zaiki.trippawl.ui.components.zaikiSquishClickable
 import com.zaiki.trippawl.ui.dashboard.DashboardTimeFilterPill
 import com.zaiki.trippawl.ui.dashboard.GroupedTripTags
 import com.zaiki.trippawl.ui.dashboard.RiderPaymentChips
 import com.zaiki.trippawl.ui.dashboard.formatDecimal
-import com.zaiki.trippawl.ui.dashboard.formatMoney
+import com.zaiki.trippawl.domain.model.formatMoney
 import com.zaiki.trippawl.ui.dashboard.totalColor
 import com.zaiki.trippawl.ui.dashboard.totalDecoration
 import com.zaiki.trippawl.ui.glass.LocalAuroraBackdrop
 import com.zaiki.trippawl.ui.glass.ZaikiGlassAlertDialog
+import com.zaiki.trippawl.ui.glass.blurredScrollEdges
 import com.zaiki.trippawl.ui.glass.glassSource
 import com.zaiki.trippawl.ui.glass.plus
 import com.zaiki.trippawl.ui.glass.rememberGlassSource
@@ -106,6 +108,7 @@ fun TripHistoryScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = ZaikiThemeTokens.colors
     val currency = uiState.settings.currencySymbol
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     val showBackToTop by remember {
@@ -153,7 +156,7 @@ fun TripHistoryScreen(
                 )
             }
 
-            // 2. Search Bar & Filter Chips (one per TripFilter, plus "Remind me")
+            // 2. Search Bar & Filter Chips (one per TripFilter)
             item {
                 ZaikiBentoCard(contentPadding = PaddingValues(ZaikiDimens.CardPaddingCompact)) {
                     ZaikiFormField(
@@ -170,8 +173,7 @@ fun TripHistoryScreen(
                                     contentDescription = "Clear search",
                                     tint = colors.textMuted,
                                     modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable { viewModel.onSearchQueryChange("") }
+                                        .zaikiSquishClickable { viewModel.onSearchQueryChange("") }
                                         .padding(4.dp)
                                         .size(18.dp)
                                 )
@@ -190,13 +192,6 @@ fun TripHistoryScreen(
                                 selected = uiState.activeFilter == filter,
                                 badgeCount = uiState.filterCounts[filter] ?: 0,
                                 onClick = { viewModel.onFilterChange(filter) }
-                            )
-                        }
-                        if ((uiState.filterCounts[TripFilter.UNPAID_ONLY] ?: 0) > 0) {
-                            ZaikiFilterChip(
-                                label = "Remind me",
-                                selected = false,
-                                onClick = viewModel::sendUnpaidAlertForAll
                             )
                         }
                     }
@@ -370,8 +365,9 @@ fun TripHistoryScreen(
                 }
             },
             text = {
+                val scrollState = rememberScrollState()
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    modifier = Modifier.blurredScrollEdges(scrollState).verticalScroll(scrollState),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
@@ -397,8 +393,11 @@ fun TripHistoryScreen(
                     )
                     if (!selectedGroup.isAllPaid) {
                         ZaikiSecondaryButton(
-                            text = "Remind me to collect",
-                            onClick = { viewModel.sendUnpaidAlertForGroup(selectedGroup) },
+                            text = "Share summary",
+                            onClick = {
+                                coroutineScope.launch { context.shareText(viewModel.unpaidSummary(selectedGroup)) }
+                                viewModel.dismissGroupActionsDialog()
+                            },
                             isAccentTinted = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -517,134 +516,124 @@ internal fun GroupedTripLedgerDetailCard(
     val colors = ZaikiThemeTokens.colors
     val dateFormat = SimpleDateFormat("dd MMM yyyy · HH:mm", Locale.US)
 
-    // Solid opaque backing (`colors.bgPage`) behind the glass card prevents the SwipeToDismissBox
-    // green/red action track from ever bleeding through the card during a swipe gesture.
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(ZaikiRadii.Card)
-            .background(colors.bgPage)
+    ZaikiBentoCard(
+        contentPadding = PaddingValues(16.dp),
+        onLongClick = onOpenActions,
+        onClick = onOpenActions
     ) {
-        ZaikiBentoCard(
-            contentPadding = PaddingValues(16.dp),
-            onLongClick = onOpenActions,
-            onClick = onOpenActions
+        // Top Row: Trip Name (e.g. "Monday Class") + Passenger Count Badge + Tier Tag + Payment Status Chip
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
         ) {
-            // Top Row: Trip Name (e.g. "Monday Class") + Passenger Count Badge + Tier Tag + Payment Status Chip
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = group.displayTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                GroupedTripTags(group)
+                Spacer(modifier = Modifier.height(4.dp))
+                // Without a trip name the title already lists the riders.
+                val paxSubtitle = listOfNotNull(
+                    group.passengerNamesSummary.takeIf { group.tripName.isNotBlank() },
+                    group.vehicleName.takeIf { it.isNotBlank() }
+                ).joinToString(" · ")
+                if (paxSubtitle.isNotEmpty()) {
                     Text(
-                        text = group.displayTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.Bold,
+                        text = paxSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textBody,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    GroupedTripTags(group)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    // Without a trip name the title already lists the riders.
-                    val paxSubtitle = listOfNotNull(
-                        group.passengerNamesSummary.takeIf { group.tripName.isNotBlank() },
-                        group.vehicleName.takeIf { it.isNotBlank() }
-                    ).joinToString(" · ")
-                    if (paxSubtitle.isNotEmpty()) {
-                        Text(
-                            text = paxSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textBody,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                    }
-                    Text(
-                        text = dateFormat.format(Date(group.tripDate)) +
-                            if (group.customFuelMileageKmPerL != null) {
-                                " · ${formatDecimal(group.customFuelMileageKmPerL)} km/L"
-                            } else {
-                                ""
-                            },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textMuted
-                    )
-                    if (group.tripNotes.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Note: ${group.tripNotes}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.highlightText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Spacer(modifier = Modifier.height(2.dp))
                 }
-
-                Spacer(modifier = Modifier.padding(start = 8.dp))
-
-                ZaikiPaymentStatusChip(
-                    status = group.paymentStatus,
-                    onStatusSelected = onStatusSelected
-                )
-            }
-
-            // Passenger Payment Pills rendered consistently for both 1-pax and multi-pax trips
-            if (group.passengerShares.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                RiderPaymentChips(
-                    shares = group.passengerShares,
-                    currencySymbol = currencySymbol,
-                    onStatusSelected = onRiderStatusSelected
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            ZaikiHairlineDivider()
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Breakdown Grid: Distance, Toll/Park, Share/Pax, Total Passengers RM
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                LedgerMetricColumn(
-                    label = "DISTANCE",
-                    value = "${formatDecimal(group.distanceKm)} km",
-                    modifier = Modifier.weight(1f)
-                )
-                LedgerMetricColumn(
-                    label = if (group.parkingAmount > 0.0) "TOLL/PARK" else "TOLL",
-                    value = formatMoney(currencySymbol, group.tollAmount + group.parkingAmount),
-                    modifier = Modifier.weight(1f)
-                )
-                LedgerMetricColumn(
-                    label = "PER PAX",
-                    value = formatMoney(currencySymbol, group.sharePerPerson),
-                    modifier = Modifier.weight(1f)
-                )
-                LedgerMetricColumn(
-                    label = "TOTAL",
-                    value = formatMoney(currencySymbol, group.totalPassengersFare),
-                    modifier = Modifier.weight(1f),
-                    alignEnd = true,
-                    valueColor = group.totalColor(),
-                    valueDecoration = group.totalDecoration
-                )
-            }
-            if (group.isSettledWithWaivedShares) {
                 Text(
-                    text = "Received ${formatMoney(currencySymbol, group.receivedTotalFare)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.available,
-                    modifier = Modifier.align(Alignment.End)
+                    text = dateFormat.format(Date(group.tripDate)) +
+                        if (group.customFuelMileageKmPerL != null) {
+                            " · ${formatDecimal(group.customFuelMileageKmPerL)} km/L"
+                        } else {
+                            ""
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted
                 )
+                if (group.tripNotes.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Note: ${group.tripNotes}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.highlightText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
+
+            Spacer(modifier = Modifier.padding(start = 8.dp))
+
+            ZaikiPaymentStatusChip(
+                status = group.paymentStatus,
+                onStatusSelected = onStatusSelected
+            )
+        }
+
+        // Passenger Payment Pills rendered consistently for both 1-pax and multi-pax trips
+        if (group.passengerShares.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            RiderPaymentChips(
+                shares = group.passengerShares,
+                onStatusSelected = onRiderStatusSelected
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        ZaikiHairlineDivider()
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Breakdown Grid: Distance, Toll/Park, Share/Pax, Total Passengers RM
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            LedgerMetricColumn(
+                label = "DISTANCE",
+                value = "${formatDecimal(group.distanceKm)} km",
+                modifier = Modifier.weight(1f)
+            )
+            LedgerMetricColumn(
+                label = if (group.parkingAmount > 0.0) "TOLL/PARK" else "TOLL",
+                value = formatMoney(currencySymbol, group.tollAmount + group.parkingAmount),
+                modifier = Modifier.weight(1f)
+            )
+            LedgerMetricColumn(
+                label = "PER PAX",
+                value = formatMoney(currencySymbol, group.sharePerPerson),
+                modifier = Modifier.weight(1f)
+            )
+            LedgerMetricColumn(
+                label = "TOTAL",
+                value = formatMoney(currencySymbol, group.totalPassengersFare),
+                modifier = Modifier.weight(1f),
+                alignEnd = true,
+                valueColor = group.totalColor(),
+                valueDecoration = group.totalDecoration
+            )
+        }
+        if (group.isSettledWithWaivedShares) {
+            Text(
+                text = "Received ${formatMoney(currencySymbol, group.receivedTotalFare)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.available,
+                modifier = Modifier.align(Alignment.End)
+            )
         }
     }
 }
@@ -660,110 +649,103 @@ internal fun TripLedgerDetailCard(
     val dateFormat = SimpleDateFormat("dd MMM yyyy · HH:mm", Locale.US)
     val cardTitle = trip.tripName.trim().ifEmpty { trip.riderName }
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(ZaikiRadii.Card)
-            .background(colors.bgPage)
+    ZaikiBentoCard(
+        contentPadding = PaddingValues(16.dp),
+        onLongClick = onLongPress,
+        onClick = onLongPress
     ) {
-        ZaikiBentoCard(
-            contentPadding = PaddingValues(16.dp),
-            onLongClick = onLongPress,
-            onClick = onLongPress
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = cardTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ZaikiTagPill(
+                        text = "${trip.passengerCount.coerceAtLeast(1)} Pax",
+                        category = ZaikiTagCategory.PERSONAL
+                    )
+                    ZaikiTagPill(
+                        text = if (trip.isAutoTracked) "GPS" else if (trip.isShortTrip) "Short" else "Long",
+                        category = if (trip.isAutoTracked) {
+                            ZaikiTagCategory.PERSONAL
+                        } else if (trip.isShortTrip) {
+                            ZaikiTagCategory.WEB
+                        } else {
+                            ZaikiTagCategory.SYSTEM
+                        }
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = buildString {
+                        if (trip.tripName.isNotBlank()) append("${trip.riderName} · ")
+                        append(dateFormat.format(Date(trip.tripDate)))
+                        if (trip.vehicleName.isNotBlank()) {
+                            append(" · ${trip.vehicleName}")
+                        }
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted
+                )
+                if (trip.tripNotes.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = cardTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.Bold,
+                        text = "Note: ${trip.tripNotes}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.highlightText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ZaikiTagPill(
-                            text = "${trip.passengerCount.coerceAtLeast(1)} Pax",
-                            category = ZaikiTagCategory.PERSONAL
-                        )
-                        ZaikiTagPill(
-                            text = if (trip.isAutoTracked) "GPS" else if (trip.isShortTrip) "Short" else "Long",
-                            category = if (trip.isAutoTracked) {
-                                ZaikiTagCategory.PERSONAL
-                            } else if (trip.isShortTrip) {
-                                ZaikiTagCategory.WEB
-                            } else {
-                                ZaikiTagCategory.SYSTEM
-                            }
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = buildString {
-                            if (trip.tripName.isNotBlank()) append("${trip.riderName} · ")
-                            append(dateFormat.format(Date(trip.tripDate)))
-                            if (trip.vehicleName.isNotBlank()) {
-                                append(" · ${trip.vehicleName}")
-                            }
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textMuted
-                    )
-                    if (trip.tripNotes.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Note: ${trip.tripNotes}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.highlightText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
-
-                Spacer(modifier = Modifier.padding(start = 8.dp))
-
-                ZaikiPaymentStatusChip(
-                    status = trip.paymentStatus,
-                    onStatusSelected = onStatusSelected
-                )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-            ZaikiHairlineDivider()
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.padding(start = 8.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                LedgerMetricColumn(
-                    label = "DISTANCE",
-                    value = "${formatDecimal(trip.distanceKm)} km",
-                    modifier = Modifier.weight(1f)
-                )
-                LedgerMetricColumn(
-                    label = if (trip.parkingAmount > 0.0) "TOLL/PARK" else "TOLL",
-                    value = formatMoney(currencySymbol, trip.tollAmount + trip.parkingAmount),
-                    modifier = Modifier.weight(1f)
-                )
-                LedgerMetricColumn(
-                    label = "TOTAL",
-                    value = formatMoney(currencySymbol, trip.totalTripCost),
-                    modifier = Modifier.weight(1f)
-                )
-                LedgerMetricColumn(
-                    label = "SHARE",
-                    value = formatMoney(currencySymbol, trip.calculatedFare),
-                    modifier = Modifier.weight(1f),
-                    alignEnd = true
-                )
-            }
+            ZaikiPaymentStatusChip(
+                status = trip.paymentStatus,
+                onStatusSelected = onStatusSelected
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        ZaikiHairlineDivider()
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            LedgerMetricColumn(
+                label = "DISTANCE",
+                value = "${formatDecimal(trip.distanceKm)} km",
+                modifier = Modifier.weight(1f)
+            )
+            LedgerMetricColumn(
+                label = if (trip.parkingAmount > 0.0) "TOLL/PARK" else "TOLL",
+                value = formatMoney(currencySymbol, trip.tollAmount + trip.parkingAmount),
+                modifier = Modifier.weight(1f)
+            )
+            LedgerMetricColumn(
+                label = "TOTAL",
+                value = formatMoney(currencySymbol, trip.totalTripCost),
+                modifier = Modifier.weight(1f)
+            )
+            LedgerMetricColumn(
+                label = "SHARE",
+                value = formatMoney(currencySymbol, trip.calculatedFare),
+                modifier = Modifier.weight(1f),
+                alignEnd = true
+            )
         }
     }
 }

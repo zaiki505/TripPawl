@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Shapes
@@ -44,12 +45,18 @@ object ZaikiDimens {
     /** Extra space on the Dashboard for the floating "Log Trip" button above the NavPill. */
     val FabClearance = 76.dp
 
-    /** Lists draw under the gesture bar, so its height is added here instead of clipping them. */
+    /** How far the blur under the status bar reaches past it, where it is too weak to touch a page title. */
+    val ScrollEdgeTop = 20.dp
+
+    /** From just above the NavPill down, so the round buttons over it stay sharp. */
+    val ScrollEdgeBottom = 78.dp
+
+    /** Lists draw under the status and gesture bars, so their heights are added here instead of clipping them. */
     @Composable
     fun screenPadding(bottom: Dp = NavPillClearance): PaddingValues = PaddingValues(
         start = ScreenHorizontal,
         end = ScreenHorizontal,
-        top = ScreenTop,
+        top = ScreenTop + WindowInsets.statusBars.asPaddingValues().calculateTopPadding(),
         bottom = bottom + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     )
 }

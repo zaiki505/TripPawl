@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,6 +50,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -57,13 +60,24 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.zaiki.trippawl.domain.model.PaymentStatus
+import com.zaiki.trippawl.ui.glass.FloatingControls
 import com.zaiki.trippawl.ui.glass.GlassBackdrop
+import com.zaiki.trippawl.ui.glass.GlassMaterial
 import com.zaiki.trippawl.ui.glass.GlassMaterials
+import com.zaiki.trippawl.ui.glass.LocalGlassAppearance
 import com.zaiki.trippawl.ui.glass.ZaikiGlassDropdownMenu
 import com.zaiki.trippawl.ui.glass.glassEdge
+import com.zaiki.trippawl.ui.glass.glassMenuSource
+import com.zaiki.trippawl.ui.glass.glassSurface
 import com.zaiki.trippawl.ui.glass.liquidGlass
+import com.zaiki.trippawl.ui.glass.outerShadow
+import com.zaiki.trippawl.ui.glass.rememberGlassMenuSource
+import com.zaiki.trippawl.ui.glass.rememberGlassSurface
+import com.zaiki.trippawl.ui.glass.rememberOutlinedSurface
+import com.zaiki.trippawl.ui.glass.sheenAlpha
 import com.zaiki.trippawl.ui.theme.ZaikiPalette
 import com.zaiki.trippawl.ui.theme.ZaikiRadii
 import com.zaiki.trippawl.ui.theme.ZaikiThemeTokens
@@ -73,7 +87,7 @@ import com.zaiki.trippawl.ui.theme.ZaikiThemeTokens
  * - Background: `#a754ff` (`--highlight`) with subtle top sheen
  * - Purple glow shadow (`--shadow-accent`)
  * - Pill radius (`999px`)
- * - Squishes on click (`uiPop`)
+ * - Swells under the finger and bounces back on release
  */
 @Composable
 fun ZaikiPrimaryButton(
@@ -92,22 +106,31 @@ fun ZaikiPrimaryButton(
     } else {
         listOf(colors.highlightFill, ZaikiPalette.PrimaryButtonEnd)
     }
-    val brush = Brush.linearGradient(gradient.map { it.copy(alpha = fillAlpha) })
+    val surface = rememberGlassSurface(
+        shape = ZaikiRadii.Pill,
+        fill = gradient.map { it.copy(alpha = fillAlpha) },
+        accent = Color.White,
+        hasRim = enabled
+    )
     val glow = if (isDestructive) colors.destructiveFill else colors.highlight
     val disabledTextColor = if (colors.isDark) Color.White.copy(alpha = 0.55f) else colors.textBody
 
     Box(
         modifier = modifier
-            .zaikiSquishClickable(enabled = enabled, onClick = onClick)
+            .zaikiSquishClickable(
+                enabled = enabled,
+                lightShape = ZaikiRadii.Pill,
+                surfaceColor = gradient.first(),
+                surface = surface,
+                onClick = onClick
+            )
             .shadow(
                 elevation = if (enabled) 12.dp else 0.dp,
                 shape = ZaikiRadii.Pill,
                 ambientColor = glow,
                 spotColor = glow
             )
-            .clip(ZaikiRadii.Pill)
-            .background(brush)
-            .then(if (enabled) Modifier.glassEdge(ZaikiRadii.Pill, Color.White) else Modifier)
+            .glassSurface(surface, sheenAlpha = if (enabled) sheenAlpha(colors.isDark, Color.White) else 0f)
             .padding(contentPadding),
         contentAlignment = Alignment.Center
     ) {
@@ -161,13 +184,17 @@ fun ZaikiSecondaryButton(
         isAccentTinted -> colors.highlightText
         else -> colors.textPrimary
     }
+    val surface = rememberGlassSurface(ZaikiRadii.Pill, fill = listOf(bg), accent = rimAccent)
 
     Box(
         modifier = modifier
-            .zaikiSquishClickable(enabled = enabled, onClick = onClick)
-            .clip(ZaikiRadii.Pill)
-            .background(bg)
-            .glassEdge(ZaikiRadii.Pill, rimAccent)
+            .zaikiSquishClickable(
+                enabled = enabled,
+                lightShape = ZaikiRadii.Pill,
+                surface = surface,
+                onClick = onClick
+            )
+            .glassSurface(surface, sheenAlpha(colors.isDark, rimAccent))
             .padding(contentPadding),
         contentAlignment = Alignment.Center
     ) {
@@ -206,6 +233,9 @@ fun ZaikiThemeToggleButton(
         modifier = modifier
             .zaikiSquishClickable(
                 onClickLabel = if (isDark) "Switch to light theme" else "Switch to dark theme",
+                hasRoom = true,
+                lightShape = ZaikiRadii.Panel,
+                surfaceColor = bg,
                 onClick = onToggle
             )
             .semantics { contentDescription = if (isDark) "Dark theme" else "Light theme" }
@@ -267,7 +297,7 @@ fun ZaikiTagPill(
     }
 
     val clickMod = if (onClick != null) {
-        Modifier.zaikiSquishClickable(onClick = onClick)
+        Modifier.zaikiSquishClickable(lightShape = ZaikiRadii.Pill, onClick = onClick)
     } else {
         Modifier
     }
@@ -294,7 +324,7 @@ fun ZaikiTagPill(
 
 /**
  * Payment status that opens a menu with every status when tapped, so all of them can be found from
- * the chip itself. [text] replaces the status word, for example with a rider's name and fare.
+ * the chip itself. [text] replaces the status word, for example with a rider's name.
  */
 @Composable
 fun ZaikiPaymentStatusChip(
@@ -305,17 +335,24 @@ fun ZaikiPaymentStatusChip(
 ) {
     val statusColor = paymentStatusColor(status)
     var isMenuOpen by remember { mutableStateOf(false) }
+    val surface = rememberOutlinedSurface(
+        shape = ZaikiRadii.Pill,
+        fill = statusColor.copy(alpha = 0.14f),
+        border = statusColor.copy(alpha = 0.42f)
+    )
+    val menuSource = rememberGlassMenuSource(surface)
 
     Box(modifier = modifier) {
         Row(
             modifier = Modifier
+                .glassMenuSource(menuSource)
                 .zaikiSquishClickable(
                     role = Role.DropdownList,
-                    onClickLabel = "Change payment status"
+                    onClickLabel = "Change payment status",
+                    lightShape = ZaikiRadii.Pill,
+                    surface = surface
                 ) { isMenuOpen = true }
-                .clip(ZaikiRadii.Pill)
-                .background(statusColor.copy(alpha = 0.14f))
-                .border(BorderStroke(1.dp, statusColor.copy(alpha = 0.42f)), ZaikiRadii.Pill)
+                .glassSurface(surface)
                 .padding(start = 10.dp, end = 5.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -345,6 +382,7 @@ fun ZaikiPaymentStatusChip(
 
         ZaikiGlassDropdownMenu(
             expanded = isMenuOpen,
+            source = menuSource,
             onDismissRequest = { isMenuOpen = false }
         ) {
             PaymentStatus.entries.forEach { option ->
@@ -420,14 +458,13 @@ fun ZaikiFilterChip(
     val bg = if (selected) colors.accentWash else colors.surfaceChip
     val rimAccent = if (selected) colors.highlight else Color.Unspecified
     val textColor = if (selected) colors.highlightText else colors.textBody
+    val surface = rememberGlassSurface(ZaikiRadii.Pill, fill = listOf(bg), accent = rimAccent)
 
     Row(
         modifier = modifier
-            .zaikiSquishClickable(onClick = onClick)
+            .zaikiSquishClickable(lightShape = ZaikiRadii.Pill, surface = surface, onClick = onClick)
             .semantics { this.selected = selected }
-            .clip(ZaikiRadii.Pill)
-            .background(bg)
-            .glassEdge(ZaikiRadii.Pill, rimAccent)
+            .glassSurface(surface, sheenAlpha(colors.isDark, rimAccent))
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
@@ -619,11 +656,33 @@ fun ZaikiFormStatusBanner(
     }
 }
 
+/** The "X" in the top corner of a sheet. */
+@Composable
+fun ZaikiSheetCloseButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = ZaikiThemeTokens.colors
+    Box(
+        modifier = modifier
+            .size(38.dp)
+            .zaikiSquishClickable(hasRoom = true, lightShape = ZaikiRadii.Button, onClick = onClick)
+            .clip(ZaikiRadii.Button)
+            .background(colors.surfaceChip)
+            .border(BorderStroke(1.dp, colors.borderChip), ZaikiRadii.Button),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Default.Close,
+            contentDescription = "Close",
+            tint = colors.textPrimary,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
 /**
  * Zaiki Circular `+` Floating Action Button made of purple glass.
  * - `52.dp` circle that bends the list in [backdrop] under a vibrant purple tint
  * - Lighter lavender rim (`#CA88FF`) and a crisp white `+` icon
- * - Squishes on click (`uiPop`)
+ * - Swells under the finger while held and bounces back on release
  */
 @Composable
 fun ZaikiCircularAddFab(
@@ -631,28 +690,17 @@ fun ZaikiCircularAddFab(
     modifier: Modifier = Modifier,
     backdrop: GlassBackdrop? = null
 ) {
-    Box(
+    FloatingGlassCircle(
+        diameter = 52.dp,
+        elevation = 16.dp,
+        glow = Color(0xFFA754FF),
+        description = "Log a new trip",
+        backdrop = backdrop,
+        material = GlassMaterials.FloatingAction,
+        tint = Color(0xFFA64FFA),
+        accent = Color(0xFFDDB0FF),
+        onClick = onClick,
         modifier = modifier
-            .size(52.dp)
-            .zaikiSquishClickable(onClick = onClick)
-            .shadow(
-                elevation = 16.dp,
-                shape = CircleShape,
-                ambientColor = Color.Black,
-                spotColor = Color(0xFFA754FF)
-            )
-            .liquidGlass(
-                backdrop = backdrop,
-                shape = CircleShape,
-                material = GlassMaterials.FloatingAction,
-                tint = Color(0xFFA64FFA),
-                accent = Color(0xFFDDB0FF)
-            )
-            .semantics {
-                role = Role.Button
-                contentDescription = "Log a new trip"
-            },
-        contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.size(20.dp)) {
             val strokeWidth = size.width * 0.115f
@@ -675,6 +723,84 @@ fun ZaikiCircularAddFab(
     }
 }
 
+/** Bare icon with the same motion as every other button. */
+@Composable
+fun ZaikiIconButton(
+    icon: ImageVector,
+    description: String,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    touchSize: Dp = 48.dp,
+    enabled: Boolean = true
+) {
+    Box(
+        modifier = modifier
+            .size(touchSize)
+            .zaikiSquishClickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = tint,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+/** Round glass button that floats over a list. Its shadow stays outside, where glass cannot show it. */
+@Composable
+private fun FloatingGlassCircle(
+    diameter: Dp,
+    elevation: Dp,
+    glow: Color,
+    description: String,
+    backdrop: GlassBackdrop?,
+    material: GlassMaterial,
+    tint: Color,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val appearance = LocalGlassAppearance.current
+    val surface = rememberGlassSurface(
+        shape = CircleShape,
+        fill = { listOf(tint.copy(alpha = material.tintAlpha(appearance))) },
+        accent = accent,
+        group = FloatingControls
+    )
+    Box(
+        modifier = modifier
+            .size(diameter)
+            .zaikiSquishClickable(
+                hasRoom = true,
+                lightShape = CircleShape,
+                surfaceColor = tint,
+                surface = surface,
+                onClick = onClick
+            )
+            .semantics {
+                role = Role.Button
+                contentDescription = description
+            }
+    ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .outerShadow(elevation, CircleShape, ambientColor = Color.Black, spotColor = glow)
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .liquidGlass(backdrop, CircleShape, material, tint, accent, surface),
+            contentAlignment = Alignment.Center,
+            content = content
+        )
+    }
+}
+
 /**
  * Floating "Back to Top" (`↑`) button that appears when the user scrolls down a list.
  */
@@ -693,28 +819,16 @@ fun ZaikiBackToTopButton(
         exit = fadeOut() + scaleOut(),
         modifier = modifier
     ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .zaikiSquishClickable(onClick = onClick)
-                .shadow(
-                    elevation = 12.dp,
-                    shape = CircleShape,
-                    ambientColor = Color.Black,
-                    spotColor = colors.highlight
-                )
-                .liquidGlass(
-                    backdrop = backdrop,
-                    shape = CircleShape,
-                    material = GlassMaterials.FloatingControl,
-                    tint = colors.bgPage,
-                    accent = colors.highlight
-                )
-                .semantics {
-                    role = Role.Button
-                    contentDescription = "Back to top"
-                },
-            contentAlignment = Alignment.Center
+        FloatingGlassCircle(
+            diameter = 44.dp,
+            elevation = 12.dp,
+            glow = colors.highlight,
+            description = "Back to top",
+            backdrop = backdrop,
+            material = GlassMaterials.FloatingControl,
+            tint = colors.bgPage,
+            accent = colors.highlight,
+            onClick = onClick
         ) {
             Canvas(modifier = Modifier.size(18.dp)) {
                 val stroke = size.width * 0.13f

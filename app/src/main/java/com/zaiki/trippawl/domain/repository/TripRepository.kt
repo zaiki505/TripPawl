@@ -22,5 +22,8 @@ interface TripRepository {
     suspend fun setPaymentStatus(tripIds: List<Long>, status: PaymentStatus)
     /** Puts each share back to the payment status and settled date it has in [previous]. */
     suspend fun restorePaymentStatus(previous: List<Trip>)
-    suspend fun processDueRecurringTrips(nowMillis: Long = System.currentTimeMillis()): Int
+    /** When the next repeating trip comes due, or null when none repeats. */
+    fun observeNextRecurringTripDate(): Flow<Long?>
+    /** Logs every repeating trip that came due and returns the new shares. */
+    suspend fun processDueRecurringTrips(nowMillis: Long = System.currentTimeMillis()): List<Trip>
 }

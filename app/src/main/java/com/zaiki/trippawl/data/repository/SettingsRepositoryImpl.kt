@@ -17,9 +17,8 @@ class SettingsRepositoryImpl @Inject constructor(
 
     override val settingsFlow: Flow<PricingSettings> = settingsDataStore.settingsFlow
 
-    override suspend fun updateSettings(settings: PricingSettings) {
-        settingsDataStore.updateSettings(settings)
-    }
+    override suspend fun updateSettings(change: (PricingSettings) -> PricingSettings): PricingSettings =
+        settingsDataStore.updateSettings(change)
 
     override suspend fun toggleDarkTheme(isDark: Boolean) {
         settingsDataStore.setDarkTheme(isDark)

@@ -10,16 +10,30 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import com.zaiki.trippawl.ui.glass.GlassSurface
+import com.zaiki.trippawl.ui.glass.glassMerge
+import com.zaiki.trippawl.ui.glass.glassPressInput
+import com.zaiki.trippawl.ui.glass.glassPressLayer
+import com.zaiki.trippawl.ui.glass.glassPressLight
+import com.zaiki.trippawl.ui.glass.glassSpring
+import com.zaiki.trippawl.ui.glass.rememberGlassPressState
+import com.zaiki.trippawl.ui.glass.touchLightGain
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 
 /**
@@ -78,59 +92,112 @@ fun rememberZaikiSquishController(): ZaikiSquishController {
     return remember { ZaikiSquishController() }
 }
 
-fun Modifier.zaikiSquishLayer(
+private fun Modifier.zaikiSquishLayer(
     controller: ZaikiSquishController,
-    pressScale: () -> Float = { 1f }
+    pressScale: () -> Float
 ): Modifier = this.graphicsLayer {
     val press = pressScale()
     scaleX = controller.scaleX.value * press
     scaleY = controller.scaleY.value * press
 }
 
-/** Glass lifts toward the finger while held. Large surfaces use a smaller [liftedScale]. */
+/** Surface grows a little toward the finger while held. Large surfaces use a smaller [liftedScale]. */
 @Composable
 private fun rememberPressLift(
     interactionSource: MutableInteractionSource,
-    liftedScale: Float
+    liftedScale: Float,
+    dampingRatio: Float
 ): State<Float> {
     val isPressed by interactionSource.collectIsPressedAsState()
     return animateFloatAsState(
         targetValue = if (isPressed) liftedScale else 1f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = dampingRatio, stiffness = Spring.StiffnessMedium),
         label = "glassPressLift"
     )
 }
 
 /**
- * Applies the signature Zaiki `uiPop` squish animation on click.
+ * Springy version of `uiPop` for tabs, whose icon and label stay put while a lens does the pressing.
+ * Tapping again before it settles adds to the motion already there instead of starting over.
+ */
+@Stable
+class ZaikiBounceState {
+    private val wobble = Animatable(0f)
+
+    /** Runs from -1 (tall and thin) to 1 (short and wide). */
+    val amount: Float
+        get() = wobble.value.coerceIn(-1f, 1f)
+
+    suspend fun bounce() {
+        wobble.animateTo(
+            targetValue = 0f,
+            animationSpec = glassSpring(0.3f, 0.45f),
+            initialVelocity = (wobble.velocity - BOUNCE_KICK).coerceAtLeast(-BOUNCE_KICK)
+        )
+    }
+
+    private companion object {
+        /** Speed that swings the spring in [bounce] out to about 1. */
+        const val BOUNCE_KICK = 36f
+    }
+}
+
+private const val BounceStretch = 0.08f
+
+fun Modifier.zaikiBounceLayer(state: ZaikiBounceState): Modifier = this.graphicsLayer {
+    scaleX = 1f + BounceStretch * state.amount
+    scaleY = 1f - BounceStretch * state.amount
+}
+
+/**
+ * The motion every button shares. It swells as soon as a finger lands, stretches after the finger, and
+ * bounces back on release. There is no separate click animation: letting go is the bounce.
+ *
+ * @param hasRoom for buttons that float or stand alone, which can swell further than ones in a row.
+ * @param lightShape outline that the light under the finger stays inside. Null for bare icons, which
+ *   have no surface to light up.
+ * @param surfaceColor colour of a strongly tinted button, which decides how bright that light is.
+ * @param surface what the button is made of, if it should flow together with the buttons beside it.
  */
 fun Modifier.zaikiSquishClickable(
     enabled: Boolean = true,
     role: Role = Role.Button,
     onClickLabel: String? = null,
+    hasRoom: Boolean = false,
+    lightShape: Shape? = null,
+    surfaceColor: Color = Color.Unspecified,
+    surface: GlassSurface? = null,
     onClick: () -> Unit
 ): Modifier = composed {
-    val scope = rememberCoroutineScope()
-    val controller = rememberZaikiSquishController()
+    val press = rememberGlassPressState(hasRoom)
+    val lightGain = touchLightGain(surfaceColor)
+
+    // Touch is handled by glassPressInput, so what arrives here comes from a keyboard.
     val interactionSource = remember { MutableInteractionSource() }
-    val pressLift = rememberPressLift(interactionSource, liftedScale = 1.05f)
+    LaunchedEffect(interactionSource, press) {
+        interactionSource.interactions.filterIsInstance<PressInteraction>().collect { interaction ->
+            if (interaction is PressInteraction.Press) press.press(position = null) else press.release()
+        }
+    }
 
     this
-        .zaikiSquishLayer(controller) { pressLift.value }
         .clickable(
             interactionSource = interactionSource,
             indication = null,
             enabled = enabled,
             onClickLabel = onClickLabel,
-            role = role
-        ) {
-            scope.launch { controller.triggerSquish() }
-            onClick()
-        }
+            role = role,
+            onClick = onClick
+        )
+        .glassPressInput(press, enabled, onClick)
+        .then(if (surface != null) Modifier.glassMerge(surface, press) else Modifier)
+        .glassPressLayer(press)
+        .then(if (lightShape != null) Modifier.glassPressLight(press, lightShape, lightGain) else Modifier)
 }
 
 /**
- * Applies the signature Zaiki `uiPop` squish animation on click or long-click.
+ * Applies the signature Zaiki `uiPop` squish animation on click or long-click. For cards, which hold
+ * too much text to stretch like a button does.
  */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.zaikiSquishCombinedClickable(
@@ -141,7 +208,7 @@ fun Modifier.zaikiSquishCombinedClickable(
     val scope = rememberCoroutineScope()
     val controller = rememberZaikiSquishController()
     val interactionSource = remember { MutableInteractionSource() }
-    val pressLift = rememberPressLift(interactionSource, liftedScale = 1.015f)
+    val pressLift = rememberPressLift(interactionSource, liftedScale = 1.015f, dampingRatio = 0.7f)
 
     this
         .zaikiSquishLayer(controller) { pressLift.value }

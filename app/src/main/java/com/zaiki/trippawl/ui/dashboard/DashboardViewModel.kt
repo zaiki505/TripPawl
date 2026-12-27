@@ -18,6 +18,7 @@ import com.zaiki.trippawl.domain.repository.SettingsRepository
 import com.zaiki.trippawl.domain.repository.TripRepository
 import com.zaiki.trippawl.domain.usecase.CalculateTripFareUseCase
 import com.zaiki.trippawl.domain.usecase.ChangePaymentStatusUseCase
+import com.zaiki.trippawl.domain.usecase.FormatUnpaidSummaryUseCase
 import com.zaiki.trippawl.domain.usecase.PaymentChange
 import com.zaiki.trippawl.tracking.DriveTrackingManager
 import com.zaiki.trippawl.tracking.DriveTrackingState
@@ -63,6 +64,7 @@ class DashboardViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val calculateTripFareUseCase: CalculateTripFareUseCase,
     private val changePaymentStatusUseCase: ChangePaymentStatusUseCase,
+    private val formatUnpaidSummaryUseCase: FormatUnpaidSummaryUseCase,
     private val driveTrackingManager: DriveTrackingManager,
     private val driveLogDao: DriveLogDao
 ) : ViewModel() {
@@ -85,11 +87,10 @@ class DashboardViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             driveTrackingManager.ensureSpeedThresholdMonitorRunning()
-            val spawned = tripRepository.processDueRecurringTrips()
-            if (spawned > 0) {
-                statusBannerFlow.value = StatusMessage("Logged ${countLabel(spawned, "repeating trip")} that came due.")
+            val logged = tripRepository.processDueRecurringTrips().groupByTripSession()
+            if (logged.isNotEmpty()) {
+                statusBannerFlow.value = StatusMessage("Logged ${countLabel(logged.size, "repeating trip")} that came due.")
             }
-            driveTrackingManager.checkAndPostAutomaticDriverCollectionReminder()
         }
     }
 
@@ -146,18 +147,8 @@ class DashboardViewModel @Inject constructor(
         initialValue = DashboardUiState()
     )
 
-    fun sendUnpaidTripsAlert() {
-        viewModelScope.launch {
-            val count = driveTrackingManager.sendUnpaidTripsNotificationAlert()
-            statusBannerFlow.value = StatusMessage(
-                if (count > 0) {
-                    "Reminder sent (${countLabel(count, "unpaid trip")} still to collect)."
-                } else {
-                    "All payments have been collected!"
-                }
-            )
-        }
-    }
+    /** Who still owes what, ready to send. */
+    suspend fun unpaidSummary(): String = formatUnpaidSummaryUseCase.forAllTrips()
 
     fun clearStatusBanner() {
         statusBannerFlow.value = null

@@ -1,6 +1,7 @@
 package com.zaiki.trippawl.data.datastore
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
@@ -11,6 +12,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.zaiki.trippawl.data.toJsonArray
+import com.zaiki.trippawl.data.toVehicleProfiles
 import com.zaiki.trippawl.domain.model.FuelEfficiencyUnit
 import com.zaiki.trippawl.domain.model.MaintenanceMarkupMode
 import com.zaiki.trippawl.domain.model.PricingSettings
@@ -20,7 +23,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
-import org.json.JSONObject
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -67,141 +69,148 @@ class SettingsDataStore @Inject constructor(
                 throw exception
             }
         }
-        .map { prefs ->
-            val modeName = prefs[Keys.MAINTENANCE_MARKUP_MODE] ?: MaintenanceMarkupMode.PER_KM.name
-            val markupMode = runCatching { MaintenanceMarkupMode.valueOf(modeName) }
-                .getOrDefault(MaintenanceMarkupMode.PER_KM)
+        .map(::readSettings)
 
-            val unitName = prefs[Keys.FUEL_EFFICIENCY_UNIT] ?: FuelEfficiencyUnit.KM_PER_LITER.name
-            val efficiencyUnit = runCatching { FuelEfficiencyUnit.valueOf(unitName) }
-                .getOrDefault(FuelEfficiencyUnit.KM_PER_LITER)
+    private fun readSettings(prefs: Preferences): PricingSettings {
+        val modeName = prefs[Keys.MAINTENANCE_MARKUP_MODE] ?: MaintenanceMarkupMode.PER_KM.name
+        val markupMode = runCatching { MaintenanceMarkupMode.valueOf(modeName) }
+            .getOrDefault(MaintenanceMarkupMode.PER_KM)
 
-            val reminderDays = prefs[Keys.UNPAID_REMINDER_INTERVAL_DAYS] ?: 7
-            val reminderInterval = UnpaidReminderInterval.fromDays(reminderDays)
+        val unitName = prefs[Keys.FUEL_EFFICIENCY_UNIT] ?: FuelEfficiencyUnit.KM_PER_LITER.name
+        val efficiencyUnit = runCatching { FuelEfficiencyUnit.valueOf(unitName) }
+            .getOrDefault(FuelEfficiencyUnit.KM_PER_LITER)
 
-            val vehicleName = prefs[Keys.VEHICLE_NAME]?.ifBlank { PricingSettings.DEFAULT_VEHICLE_NAME }
-                ?: PricingSettings.DEFAULT_VEHICLE_NAME
-            val preferredFuelType = prefs[Keys.PREFERRED_FUEL_TYPE]?.ifBlank { PricingSettings.DEFAULT_PREFERRED_FUEL_TYPE }
-                ?: PricingSettings.DEFAULT_PREFERRED_FUEL_TYPE
-            val fuelPricePerLiter = prefs[Keys.FUEL_PRICE_PER_LITER]
-                ?: PricingSettings.DEFAULT_FUEL_PRICE_PER_LITER
-            val vehicleMileageKmPerL = prefs[Keys.VEHICLE_MILEAGE_KM_PER_L]
-                ?: PricingSettings.DEFAULT_VEHICLE_MILEAGE_KM_PER_L
-            val maintenanceMarkup = prefs[Keys.MAINTENANCE_MARKUP]
-                ?: PricingSettings.DEFAULT_MAINTENANCE_MARKUP
+        val reminderDays = prefs[Keys.UNPAID_REMINDER_INTERVAL_DAYS] ?: 7
+        val reminderInterval = UnpaidReminderInterval.fromDays(reminderDays)
 
-            val parsedVehicles = deserializeVehicles(prefs[Keys.SAVED_VEHICLES_JSON])
-            val activeVehicleIdPref = prefs[Keys.ACTIVE_VEHICLE_ID]?.ifBlank { VehicleProfile.DEFAULT_VEHICLE_ID }
-                ?: VehicleProfile.DEFAULT_VEHICLE_ID
+        val vehicleName = prefs[Keys.VEHICLE_NAME]?.ifBlank { PricingSettings.DEFAULT_VEHICLE_NAME }
+            ?: PricingSettings.DEFAULT_VEHICLE_NAME
+        val preferredFuelType = prefs[Keys.PREFERRED_FUEL_TYPE]?.ifBlank { PricingSettings.DEFAULT_PREFERRED_FUEL_TYPE }
+            ?: PricingSettings.DEFAULT_PREFERRED_FUEL_TYPE
+        val fuelPricePerLiter = prefs[Keys.FUEL_PRICE_PER_LITER]
+            ?: PricingSettings.DEFAULT_FUEL_PRICE_PER_LITER
+        val vehicleMileageKmPerL = prefs[Keys.VEHICLE_MILEAGE_KM_PER_L]
+            ?: PricingSettings.DEFAULT_VEHICLE_MILEAGE_KM_PER_L
+        val maintenanceMarkup = prefs[Keys.MAINTENANCE_MARKUP]
+            ?: PricingSettings.DEFAULT_MAINTENANCE_MARKUP
 
-            val effectiveVehicles = parsedVehicles.ifEmpty {
-                listOf(
-                    VehicleProfile(
-                        id = activeVehicleIdPref,
-                        name = vehicleName,
-                        preferredFuelType = preferredFuelType,
-                        fuelEfficiencyUnit = efficiencyUnit,
-                        fuelPricePerLiter = fuelPricePerLiter,
-                        vehicleMileageKmPerL = vehicleMileageKmPerL,
-                        maintenanceMarkup = maintenanceMarkup,
-                        maintenanceMarkupMode = markupMode
-                    )
+        val parsedVehicles = deserializeVehicles(prefs[Keys.SAVED_VEHICLES_JSON])
+        val activeVehicleIdPref = prefs[Keys.ACTIVE_VEHICLE_ID]?.ifBlank { VehicleProfile.DEFAULT_VEHICLE_ID }
+            ?: VehicleProfile.DEFAULT_VEHICLE_ID
+
+        val effectiveVehicles = parsedVehicles.ifEmpty {
+            listOf(
+                VehicleProfile(
+                    id = activeVehicleIdPref,
+                    name = vehicleName,
+                    preferredFuelType = preferredFuelType,
+                    fuelEfficiencyUnit = efficiencyUnit,
+                    fuelPricePerLiter = fuelPricePerLiter,
+                    vehicleMileageKmPerL = vehicleMileageKmPerL,
+                    maintenanceMarkup = maintenanceMarkup,
+                    maintenanceMarkupMode = markupMode
                 )
-            }
-            val activeProfile = effectiveVehicles.firstOrNull { it.id == activeVehicleIdPref }
-                ?: effectiveVehicles.first()
-
-            PricingSettings(
-                currencySymbol = prefs[Keys.CURRENCY_SYMBOL]?.ifBlank { PricingSettings.DEFAULT_CURRENCY_SYMBOL }
-                    ?: PricingSettings.DEFAULT_CURRENCY_SYMBOL,
-                vehicleName = activeProfile.name,
-                preferredFuelType = activeProfile.preferredFuelType,
-                fuelEfficiencyUnit = activeProfile.fuelEfficiencyUnit,
-                shortTripCutoffKm = prefs[Keys.SHORT_TRIP_CUTOFF_KM]
-                    ?: PricingSettings.DEFAULT_SHORT_TRIP_CUTOFF_KM,
-                shortTripFlatRate = prefs[Keys.SHORT_TRIP_FLAT_RATE]
-                    ?: PricingSettings.DEFAULT_SHORT_TRIP_FLAT_RATE,
-                waiveShortTripTolls = prefs[Keys.WAIVE_SHORT_TRIP_TOLLS]
-                    ?: PricingSettings.DEFAULT_WAIVE_SHORT_TRIP_TOLLS,
-                enableShortTripTier = prefs[Keys.ENABLE_SHORT_TRIP_TIER] ?: true,
-                fuelPricePerLiter = activeProfile.fuelPricePerLiter,
-                vehicleMileageKmPerL = activeProfile.vehicleMileageKmPerL,
-                maintenanceMarkup = activeProfile.maintenanceMarkup,
-                maintenanceMarkupMode = activeProfile.maintenanceMarkupMode,
-                savedVehicles = effectiveVehicles,
-                activeVehicleId = activeProfile.id,
-                autoDetectDriveBluetooth = prefs[Keys.AUTO_DETECT_DRIVE_BLUETOOTH] ?: true,
-                triggerBluetoothAddresses = prefs[Keys.TRIGGER_BLUETOOTH_ADDRESSES] ?: emptySet(),
-                triggerBluetoothNames = prefs[Keys.TRIGGER_BLUETOOTH_NAMES] ?: emptySet(),
-                autoDetectSpeedThresholdKmh = prefs[Keys.AUTO_DETECT_SPEED_THRESHOLD_KMH]
-                    ?: PricingSettings.DEFAULT_SPEED_THRESHOLD_KMH,
-                isDarkTheme = prefs[Keys.IS_DARK_THEME] ?: true,
-                glassFrost = prefs[Keys.GLASS_FROST] ?: PricingSettings.DEFAULT_GLASS_FROST,
-                unpaidReminderEnabled = prefs[Keys.UNPAID_REMINDER_ENABLED] ?: true,
-                unpaidReminderInterval = reminderInterval,
-                lastUnpaidReminderTimestamp = prefs[Keys.LAST_UNPAID_REMINDER_TIMESTAMP] ?: 0L
             )
         }
+        val activeProfile = effectiveVehicles.firstOrNull { it.id == activeVehicleIdPref }
+            ?: effectiveVehicles.first()
 
-    suspend fun updateSettings(settings: PricingSettings) {
-        dataStore.edit { prefs ->
-            val sanitizedVehicleName = settings.vehicleName.trim().ifEmpty {
-                PricingSettings.DEFAULT_VEHICLE_NAME
-            }
-            val sanitizedFuelType = settings.preferredFuelType.trim().ifEmpty {
-                PricingSettings.DEFAULT_PREFERRED_FUEL_TYPE
-            }
-            val sanitizedFuelPrice = settings.fuelPricePerLiter.coerceAtLeast(0.0)
-            val sanitizedMileage = settings.vehicleMileageKmPerL.coerceAtLeast(0.1)
-            val sanitizedMarkup = settings.maintenanceMarkup.coerceAtLeast(0.0)
-            val activeId = settings.activeVehicleId.ifBlank { VehicleProfile.DEFAULT_VEHICLE_ID }
+        return PricingSettings(
+            currencySymbol = prefs[Keys.CURRENCY_SYMBOL]?.ifBlank { PricingSettings.DEFAULT_CURRENCY_SYMBOL }
+                ?: PricingSettings.DEFAULT_CURRENCY_SYMBOL,
+            vehicleName = activeProfile.name,
+            preferredFuelType = activeProfile.preferredFuelType,
+            fuelEfficiencyUnit = activeProfile.fuelEfficiencyUnit,
+            shortTripCutoffKm = prefs[Keys.SHORT_TRIP_CUTOFF_KM]
+                ?: PricingSettings.DEFAULT_SHORT_TRIP_CUTOFF_KM,
+            shortTripFlatRate = prefs[Keys.SHORT_TRIP_FLAT_RATE]
+                ?: PricingSettings.DEFAULT_SHORT_TRIP_FLAT_RATE,
+            waiveShortTripTolls = prefs[Keys.WAIVE_SHORT_TRIP_TOLLS]
+                ?: PricingSettings.DEFAULT_WAIVE_SHORT_TRIP_TOLLS,
+            enableShortTripTier = prefs[Keys.ENABLE_SHORT_TRIP_TIER] ?: true,
+            fuelPricePerLiter = activeProfile.fuelPricePerLiter,
+            vehicleMileageKmPerL = activeProfile.vehicleMileageKmPerL,
+            maintenanceMarkup = activeProfile.maintenanceMarkup,
+            maintenanceMarkupMode = activeProfile.maintenanceMarkupMode,
+            savedVehicles = effectiveVehicles,
+            activeVehicleId = activeProfile.id,
+            autoDetectDriveBluetooth = prefs[Keys.AUTO_DETECT_DRIVE_BLUETOOTH] ?: true,
+            triggerBluetoothAddresses = prefs[Keys.TRIGGER_BLUETOOTH_ADDRESSES] ?: emptySet(),
+            triggerBluetoothNames = prefs[Keys.TRIGGER_BLUETOOTH_NAMES] ?: emptySet(),
+            autoDetectSpeedThresholdKmh = prefs[Keys.AUTO_DETECT_SPEED_THRESHOLD_KMH]
+                ?: PricingSettings.DEFAULT_SPEED_THRESHOLD_KMH,
+            isDarkTheme = prefs[Keys.IS_DARK_THEME] ?: true,
+            glassFrost = prefs[Keys.GLASS_FROST] ?: PricingSettings.DEFAULT_GLASS_FROST,
+            unpaidReminderEnabled = prefs[Keys.UNPAID_REMINDER_ENABLED] ?: true,
+            unpaidReminderInterval = reminderInterval,
+            lastUnpaidReminderTimestamp = prefs[Keys.LAST_UNPAID_REMINDER_TIMESTAMP] ?: 0L
+        )
+    }
 
-            val updatedProfile = VehicleProfile(
-                id = activeId,
-                name = sanitizedVehicleName,
-                preferredFuelType = sanitizedFuelType,
-                fuelEfficiencyUnit = settings.fuelEfficiencyUnit,
-                fuelPricePerLiter = sanitizedFuelPrice,
-                vehicleMileageKmPerL = sanitizedMileage,
-                maintenanceMarkup = sanitizedMarkup,
-                maintenanceMarkupMode = settings.maintenanceMarkupMode
-            )
+    /**
+     * Applies [change] to what is stored at that moment, so two quick changes never undo each other.
+     * Returns what was stored.
+     */
+    suspend fun updateSettings(change: (PricingSettings) -> PricingSettings): PricingSettings =
+        readSettings(dataStore.edit { prefs -> writeSettings(prefs, change(readSettings(prefs))) })
 
-            val vehiclesList = if (settings.savedVehicles.isEmpty()) {
-                listOf(updatedProfile)
+    private fun writeSettings(prefs: MutablePreferences, settings: PricingSettings) {
+        val sanitizedVehicleName = settings.vehicleName.trim().ifEmpty {
+            PricingSettings.DEFAULT_VEHICLE_NAME
+        }
+        val sanitizedFuelType = settings.preferredFuelType.trim().ifEmpty {
+            PricingSettings.DEFAULT_PREFERRED_FUEL_TYPE
+        }
+        val sanitizedFuelPrice = settings.fuelPricePerLiter.coerceAtLeast(0.0)
+        val sanitizedMileage = settings.vehicleMileageKmPerL.coerceAtLeast(0.1)
+        val sanitizedMarkup = settings.maintenanceMarkup.coerceAtLeast(0.0)
+        val activeId = settings.activeVehicleId.ifBlank { VehicleProfile.DEFAULT_VEHICLE_ID }
+
+        val updatedProfile = VehicleProfile(
+            id = activeId,
+            name = sanitizedVehicleName,
+            preferredFuelType = sanitizedFuelType,
+            fuelEfficiencyUnit = settings.fuelEfficiencyUnit,
+            fuelPricePerLiter = sanitizedFuelPrice,
+            vehicleMileageKmPerL = sanitizedMileage,
+            maintenanceMarkup = sanitizedMarkup,
+            maintenanceMarkupMode = settings.maintenanceMarkupMode
+        )
+
+        val vehiclesList = if (settings.savedVehicles.isEmpty()) {
+            listOf(updatedProfile)
+        } else {
+            val exists = settings.savedVehicles.any { it.id == activeId }
+            if (exists) {
+                settings.savedVehicles.map { if (it.id == activeId) updatedProfile else it }
             } else {
-                val exists = settings.savedVehicles.any { it.id == activeId }
-                if (exists) {
-                    settings.savedVehicles.map { if (it.id == activeId) updatedProfile else it }
-                } else {
-                    settings.savedVehicles + updatedProfile
-                }
+                settings.savedVehicles + updatedProfile
             }
-
-            prefs[Keys.CURRENCY_SYMBOL] = settings.currencySymbol.trim().ifEmpty {
-                PricingSettings.DEFAULT_CURRENCY_SYMBOL
-            }
-            prefs[Keys.VEHICLE_NAME] = sanitizedVehicleName
-            prefs[Keys.PREFERRED_FUEL_TYPE] = sanitizedFuelType
-            prefs[Keys.FUEL_EFFICIENCY_UNIT] = settings.fuelEfficiencyUnit.name
-            prefs[Keys.SHORT_TRIP_CUTOFF_KM] = settings.shortTripCutoffKm.coerceAtLeast(0.0)
-            prefs[Keys.SHORT_TRIP_FLAT_RATE] = settings.shortTripFlatRate.coerceAtLeast(0.0)
-            prefs[Keys.WAIVE_SHORT_TRIP_TOLLS] = settings.waiveShortTripTolls
-            prefs[Keys.ENABLE_SHORT_TRIP_TIER] = settings.enableShortTripTier
-            prefs[Keys.FUEL_PRICE_PER_LITER] = sanitizedFuelPrice
-            prefs[Keys.VEHICLE_MILEAGE_KM_PER_L] = sanitizedMileage
-            prefs[Keys.MAINTENANCE_MARKUP] = sanitizedMarkup
-            prefs[Keys.MAINTENANCE_MARKUP_MODE] = settings.maintenanceMarkupMode.name
-            prefs[Keys.SAVED_VEHICLES_JSON] = serializeVehicles(vehiclesList)
-            prefs[Keys.ACTIVE_VEHICLE_ID] = activeId
-            prefs[Keys.AUTO_DETECT_DRIVE_BLUETOOTH] = settings.autoDetectDriveBluetooth
-            prefs[Keys.TRIGGER_BLUETOOTH_ADDRESSES] = settings.triggerBluetoothAddresses
-            prefs[Keys.TRIGGER_BLUETOOTH_NAMES] = settings.triggerBluetoothNames
-            prefs[Keys.AUTO_DETECT_SPEED_THRESHOLD_KMH] = settings.autoDetectSpeedThresholdKmh.coerceAtLeast(5.0)
-            prefs[Keys.IS_DARK_THEME] = settings.isDarkTheme
-            prefs[Keys.UNPAID_REMINDER_ENABLED] = settings.unpaidReminderEnabled
-            prefs[Keys.UNPAID_REMINDER_INTERVAL_DAYS] = settings.unpaidReminderInterval.days
         }
+
+        prefs[Keys.CURRENCY_SYMBOL] = settings.currencySymbol.trim().ifEmpty {
+            PricingSettings.DEFAULT_CURRENCY_SYMBOL
+        }
+        prefs[Keys.VEHICLE_NAME] = sanitizedVehicleName
+        prefs[Keys.PREFERRED_FUEL_TYPE] = sanitizedFuelType
+        prefs[Keys.FUEL_EFFICIENCY_UNIT] = settings.fuelEfficiencyUnit.name
+        prefs[Keys.SHORT_TRIP_CUTOFF_KM] = settings.shortTripCutoffKm.coerceAtLeast(0.0)
+        prefs[Keys.SHORT_TRIP_FLAT_RATE] = settings.shortTripFlatRate.coerceAtLeast(0.0)
+        prefs[Keys.WAIVE_SHORT_TRIP_TOLLS] = settings.waiveShortTripTolls
+        prefs[Keys.ENABLE_SHORT_TRIP_TIER] = settings.enableShortTripTier
+        prefs[Keys.FUEL_PRICE_PER_LITER] = sanitizedFuelPrice
+        prefs[Keys.VEHICLE_MILEAGE_KM_PER_L] = sanitizedMileage
+        prefs[Keys.MAINTENANCE_MARKUP] = sanitizedMarkup
+        prefs[Keys.MAINTENANCE_MARKUP_MODE] = settings.maintenanceMarkupMode.name
+        prefs[Keys.SAVED_VEHICLES_JSON] = vehiclesList.toJsonArray().toString()
+        prefs[Keys.ACTIVE_VEHICLE_ID] = activeId
+        prefs[Keys.AUTO_DETECT_DRIVE_BLUETOOTH] = settings.autoDetectDriveBluetooth
+        prefs[Keys.TRIGGER_BLUETOOTH_ADDRESSES] = settings.triggerBluetoothAddresses
+        prefs[Keys.TRIGGER_BLUETOOTH_NAMES] = settings.triggerBluetoothNames
+        prefs[Keys.AUTO_DETECT_SPEED_THRESHOLD_KMH] = settings.autoDetectSpeedThresholdKmh.coerceAtLeast(5.0)
+        prefs[Keys.IS_DARK_THEME] = settings.isDarkTheme
+        prefs[Keys.UNPAID_REMINDER_ENABLED] = settings.unpaidReminderEnabled
+        prefs[Keys.UNPAID_REMINDER_INTERVAL_DAYS] = settings.unpaidReminderInterval.days
     }
 
     suspend fun setLastUnpaidReminderTimestamp(timestamp: Long) {
@@ -233,58 +242,10 @@ class SettingsDataStore @Inject constructor(
         }
     }
 
-    private fun serializeVehicles(vehicles: List<VehicleProfile>): String {
-        val array = JSONArray()
-        for (v in vehicles) {
-            val obj = JSONObject().apply {
-                put("id", v.id)
-                put("name", v.name)
-                put("preferredFuelType", v.preferredFuelType)
-                put("fuelEfficiencyUnit", v.fuelEfficiencyUnit.name)
-                put("fuelPricePerLiter", v.fuelPricePerLiter)
-                put("vehicleMileageKmPerL", v.vehicleMileageKmPerL)
-                put("maintenanceMarkup", v.maintenanceMarkup)
-                put("maintenanceMarkupMode", v.maintenanceMarkupMode.name)
-            }
-            array.put(obj)
+    private fun deserializeVehicles(json: String?): List<VehicleProfile> =
+        if (json.isNullOrBlank()) {
+            emptyList()
+        } else {
+            runCatching { JSONArray(json).toVehicleProfiles() }.getOrDefault(emptyList())
         }
-        return array.toString()
-    }
-
-    private fun deserializeVehicles(json: String?): List<VehicleProfile> {
-        if (json.isNullOrBlank()) return emptyList()
-        return runCatching {
-            val array = JSONArray(json)
-            buildList {
-                for (i in 0 until array.length()) {
-                    val obj = array.optJSONObject(i) ?: continue
-                    val id = obj.optString("id").ifBlank { "car_$i" }
-                    val name = obj.optString("name").ifBlank { PricingSettings.DEFAULT_VEHICLE_NAME }
-                    val fuelType = obj.optString("preferredFuelType").ifBlank { PricingSettings.DEFAULT_PREFERRED_FUEL_TYPE }
-                    val unitName = obj.optString("fuelEfficiencyUnit", FuelEfficiencyUnit.KM_PER_LITER.name)
-                    val unit = runCatching { FuelEfficiencyUnit.valueOf(unitName) }
-                        .getOrDefault(FuelEfficiencyUnit.KM_PER_LITER)
-                    val fuelPrice = obj.optDouble("fuelPricePerLiter", PricingSettings.DEFAULT_FUEL_PRICE_PER_LITER)
-                    val mileage = obj.optDouble("vehicleMileageKmPerL", PricingSettings.DEFAULT_VEHICLE_MILEAGE_KM_PER_L)
-                    val markup = obj.optDouble("maintenanceMarkup", PricingSettings.DEFAULT_MAINTENANCE_MARKUP)
-                    val modeName = obj.optString("maintenanceMarkupMode", MaintenanceMarkupMode.PER_KM.name)
-                    val mode = runCatching { MaintenanceMarkupMode.valueOf(modeName) }
-                        .getOrDefault(MaintenanceMarkupMode.PER_KM)
-
-                    add(
-                        VehicleProfile(
-                            id = id,
-                            name = name,
-                            preferredFuelType = fuelType,
-                            fuelEfficiencyUnit = unit,
-                            fuelPricePerLiter = fuelPrice.coerceAtLeast(0.0),
-                            vehicleMileageKmPerL = mileage.coerceAtLeast(0.1),
-                            maintenanceMarkup = markup.coerceAtLeast(0.0),
-                            maintenanceMarkupMode = mode
-                        )
-                    )
-                }
-            }
-        }.getOrDefault(emptyList())
-    }
 }

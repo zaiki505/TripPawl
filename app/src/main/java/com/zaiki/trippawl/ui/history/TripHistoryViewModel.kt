@@ -10,10 +10,10 @@ import com.zaiki.trippawl.domain.model.Trip
 import com.zaiki.trippawl.domain.model.TripFilter
 import com.zaiki.trippawl.domain.model.groupByTripSession
 import com.zaiki.trippawl.domain.usecase.ChangePaymentStatusUseCase
+import com.zaiki.trippawl.domain.usecase.FormatUnpaidSummaryUseCase
 import com.zaiki.trippawl.domain.usecase.PaymentChange
 import com.zaiki.trippawl.domain.repository.SettingsRepository
 import com.zaiki.trippawl.domain.repository.TripRepository
-import com.zaiki.trippawl.tracking.DriveTrackingManager
 import com.zaiki.trippawl.ui.components.StatusMessage
 import com.zaiki.trippawl.ui.dashboard.DashboardTimeFilter
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -57,7 +57,7 @@ class TripHistoryViewModel @Inject constructor(
     private val tripRepository: TripRepository,
     settingsRepository: SettingsRepository,
     private val changePaymentStatusUseCase: ChangePaymentStatusUseCase,
-    private val driveTrackingManager: DriveTrackingManager
+    private val formatUnpaidSummaryUseCase: FormatUnpaidSummaryUseCase
 ) : ViewModel() {
 
     private val searchQueryFlow = MutableStateFlow("")
@@ -127,28 +127,8 @@ class TripHistoryViewModel @Inject constructor(
         selectedTimeFilterFlow.value = filter
     }
 
-    fun sendUnpaidAlertForAll() {
-        viewModelScope.launch {
-            val count = driveTrackingManager.sendUnpaidTripsNotificationAlert()
-            statusBannerFlow.value = StatusMessage(
-                if (count > 0) {
-                    "Reminder sent (${countLabel(count, "unpaid trip")} to collect)."
-                } else {
-                    "All payments have been collected!"
-                }
-            )
-        }
-    }
-
-    fun sendUnpaidAlertForGroup(group: GroupedTrip) {
-        viewModelScope.launch {
-            val sent = driveTrackingManager.sendUnpaidAlertForGroup(group)
-            if (sent) {
-                statusBannerFlow.value = StatusMessage("Reminder sent for '${group.displayTitle}'.")
-            }
-            selectedGroupKeyFlow.value = null
-        }
-    }
+    /** Who still owes what for [group], ready to send. */
+    suspend fun unpaidSummary(group: GroupedTrip): String = formatUnpaidSummaryUseCase.forTrip(group)
 
     fun clearStatusBanner() {
         statusBannerFlow.value = null

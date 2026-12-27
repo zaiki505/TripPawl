@@ -9,8 +9,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.lifecycleScope
 import com.zaiki.trippawl.domain.repository.SettingsRepository
 import com.zaiki.trippawl.tracking.DriveTrackingForegroundService
 import com.zaiki.trippawl.tracking.DriveTrackingManager
@@ -18,8 +18,8 @@ import com.zaiki.trippawl.ui.glass.GlassAppearance
 import com.zaiki.trippawl.ui.glass.LocalGlassAppearance
 import com.zaiki.trippawl.ui.navigation.TripPawlNavHost
 import com.zaiki.trippawl.ui.theme.ZaikiTheme
+import com.zaiki.trippawl.ui.theme.ZaikiThemeTokens
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -55,6 +55,9 @@ class MainActivity : ComponentActivity() {
             }
 
             ZaikiTheme(darkTheme = settings.isDarkTheme) {
+                val pageColor by rememberUpdatedState(ZaikiThemeTokens.colors.bgPage)
+                LaunchedEffect(Unit) { glassAppearance.followPageColor { pageColor } }
+
                 CompositionLocalProvider(LocalGlassAppearance provides glassAppearance) {
                     TripPawlNavHost()
                 }
@@ -66,9 +69,6 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         glassAppearance.reduceTransparency = isHighContrastTextEnabled()
         driveTrackingManager.ensureSpeedThresholdMonitorRunning()
-        lifecycleScope.launch {
-            driveTrackingManager.checkAndPostAutomaticDriverCollectionReminder()
-        }
     }
 
     override fun onNewIntent(intent: Intent) {
